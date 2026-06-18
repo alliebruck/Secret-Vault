@@ -165,12 +165,14 @@ function VaultScreen({ user, onLogout }) {
   const [projects, setProjects] = useState([]);
   const [secrets, setSecrets] = useState([]);
   const [logs, setLogs] = useState([]);
-  const [showSecretForm, setShowSecretForm] = useState(false);
+  const [showAddSecret, setShowAddSecret] = useState(false);
+  const [showAudit, setShowAudit] = useState(false);
   const [query, setQuery] = useState("");
   const [environment, setEnvironment] = useState("all");
   const [selectedProject, setSelectedProject] = useState("all");
   const [rotationFilter, setRotationFilter] = useState("all");
   const [notice, setNotice] = useState("");
+  const [showSecurity, setShowSecurity] = useState(false);
 
   async function refresh() {
     const [projectData, secretData, logData] = await Promise.all([
@@ -187,9 +189,7 @@ function VaultScreen({ user, onLogout }) {
     refresh();
   }, []);
 
-  useEffect(() => {
-    if (!secrets.length) setShowSecretForm(true);
-  }, [secrets.length]);
+  const hasRotationDates = secrets.some((secret) => secret.expires_at);
 
   const filteredSecrets = useMemo(() => {
     return secrets.filter((secret) => {
@@ -200,13 +200,14 @@ function VaultScreen({ user, onLogout }) {
         (environment === "all" || secret.environment === environment) &&
         (selectedProject === "all" || String(secret.project_id) === selectedProject) &&
         (
+          !hasRotationDates ||
           rotationFilter === "all" ||
           rotationStatus.key === rotationFilter ||
           (rotationFilter === "attention" && ["overdue", "due-soon"].includes(rotationStatus.key))
         )
       );
     });
-  }, [secrets, query, environment, selectedProject, rotationFilter]);
+  }, [secrets, query, environment, selectedProject, rotationFilter, hasRotationDates]);
 
   const rotationSummary = useMemo(() => {
     return secrets.reduce(
@@ -236,8 +237,10 @@ function VaultScreen({ user, onLogout }) {
           </div>
         </div>
         <ProjectForm onCreated={refresh} />
-        <MfaPanel initialEnabled={user.mfaEnabled} />
-        <button className="ghost full" onClick={logout}><LogOut size={17} /> Logout</button>
+        <div className="sidebar-actions">
+          <button className="ghost full" onClick={() => setShowSecurity(true)}><ShieldCheck size={17} /> Security</button>
+          <button className="ghost full" onClick={logout}><LogOut size={17} /> Logout</button>
+        </div>
       </aside>
 
       <section className="workspace">
@@ -247,14 +250,17 @@ function VaultScreen({ user, onLogout }) {
             <p>{secrets.length} stored, {logs.length} recent audit events</p>
           </div>
           <div className="topbar-actions">
-            <button className="primary" onClick={() => setShowSecretForm((current) => !current)}>
-              <Plus size={17} /> {showSecretForm ? "Close form" : "Add secret"}
+            <button className="primary" onClick={() => setShowAddSecret(true)}>
+              <Plus size={17} /> Add secret
+            </button>
+            <button className="secondary" onClick={() => setShowAudit(true)}>
+              <History size={17} /> Audit log
             </button>
             <button className="secondary" onClick={refresh}><RefreshCcw size={17} /> Refresh</button>
           </div>
         </header>
 
-        <div className="toolbar">
+        <div className={`toolbar ${hasRotationDates ? "" : "no-rotation-filter"}`}>
           <label className="search-box">
             <Search size={18} />
             <input placeholder="Search secrets, projects, notes" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -269,45 +275,66 @@ function VaultScreen({ user, onLogout }) {
             <option value="staging">staging</option>
             <option value="prod">prod</option>
           </select>
-          <select value={rotationFilter} onChange={(event) => setRotationFilter(event.target.value)}>
-            <option value="all">All rotation</option>
-            <option value="attention">Needs rotation</option>
-            <option value="overdue">Overdue</option>
-            <option value="due-soon">Due soon</option>
-            <option value="no-expiry">No expiry</option>
-          </select>
+          {hasRotationDates && (
+            <select value={rotationFilter} onChange={(event) => setRotationFilter(event.target.value)}>
+              <option value="all">All rotation</option>
+              <option value="attention">Needs rotation</option>
+              <option value="overdue">Overdue</option>
+              <option value="due-soon">Due soon</option>
+              <option value="no-expiry">No expiry</option>
+            </select>
+          )}
         </div>
 
-        <RotationOverview summary={rotationSummary} activeFilter={rotationFilter} onFilter={setRotationFilter} />
+        {hasRotationDates && <RotationOverview summary={rotationSummary} activeFilter={rotationFilter} onFilter={setRotationFilter} />}
 
         {notice && <p className="notice">{notice}</p>}
 
-        <div className="content-grid">
-          <section>
-            {showSecretForm && (
-              <SecretForm
-                projects={projects}
-                onCreated={() => {
-                  setShowSecretForm(false);
-                  refresh();
-                }}
+        <section className="vault-body">
+          <div className="secret-list">
+            {filteredSecrets.map((secret) => (
+              <SecretCard
+                key={secret.id}
+                secret={secret}
+                onChanged={refresh}
+                onNotice={setNotice}
               />
+            ))}
+            {filteredSecrets.length === 0 && (
+              <div className="empty-state">
+                <p>No matching secrets.</p>
+                <button className="primary compact-button" type="button" onClick={() => setShowAddSecret(true)}>
+                  <Plus size={16} /> Add secret
+                </button>
+              </div>
             )}
-            <div className="secret-list">
-              {filteredSecrets.map((secret) => (
-                <SecretCard
-                  key={secret.id}
-                  secret={secret}
-                  onChanged={refresh}
-                  onNotice={setNotice}
-                />
-              ))}
-              {filteredSecrets.length === 0 && <div className="empty-state">No matching secrets.</div>}
-            </div>
-          </section>
-          <AuditPanel logs={logs} />
-        </div>
+          </div>
+        </section>
       </section>
+
+      {showAddSecret && (
+        <Modal title="Add encrypted secret" onClose={() => setShowAddSecret(false)}>
+          <SecretForm
+            projects={projects}
+            onCreated={() => {
+              setShowAddSecret(false);
+              refresh();
+            }}
+          />
+        </Modal>
+      )}
+
+      {showAudit && (
+        <Modal title="Audit log" onClose={() => setShowAudit(false)}>
+          <AuditPanel logs={logs} />
+        </Modal>
+      )}
+
+      {showSecurity && (
+        <Modal title="Account security" onClose={() => setShowSecurity(false)}>
+          <MfaPanel initialEnabled={user.mfaEnabled} />
+        </Modal>
+      )}
     </main>
   );
 }
@@ -334,6 +361,24 @@ function RotationOverview({ summary, activeFilter, onFilter }) {
         </button>
       ))}
     </section>
+  );
+}
+
+function Modal({ title, children, onClose }) {
+  const titleId = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-title`;
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="modal-panel" role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={(event) => event.stopPropagation()}>
+        <div className="panel-heading">
+          <h2 id={titleId}>{title}</h2>
+          <button className="ghost compact-button" type="button" onClick={onClose}>
+            <X size={16} /> Close
+          </button>
+        </div>
+        {children}
+      </section>
+    </div>
   );
 }
 
@@ -392,8 +437,7 @@ function MfaPanel({ initialEnabled }) {
   }
 
   return (
-    <section className="sidebar-form security-panel">
-      <h2>Account security</h2>
+    <section className="security-panel">
       <p className="muted">{enabled ? "Authenticator MFA is enabled." : "Authenticator MFA is optional."}</p>
 
       {!enabled && !setup && (
