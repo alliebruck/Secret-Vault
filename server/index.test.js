@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { generate } from "otplib";
 
 const tempDir = mkdtempSync(join(tmpdir(), "vault-api-test-"));
+process.env.NODE_ENV = "test";
 process.env.VAULT_DB_PATH = join(tempDir, "vault.db");
 
 const { app } = await import("./index.js");
@@ -366,5 +368,109 @@ describe("CLI sessions", () => {
 
     const afterLogout = await request("/me", { token: registered.data.sessionToken });
     assert.equal(afterLogout.response.status, 401);
+  });
+});
+
+describe("TOTP MFA", () => {
+  test("password-only login still works when MFA is not enabled", async () => {
+    const password = "correct horse battery staple";
+    await registerUser("no-mfa@example.com", password);
+
+    const loggedIn = await request("/auth/login", {
+      method: "POST",
+      body: { email: "no-mfa@example.com", password }
+    });
+    assert.equal(loggedIn.response.status, 200);
+    assert.equal(loggedIn.data.user.email, "no-mfa@example.com");
+    assert.equal(loggedIn.data.user.mfaEnabled, false);
+    assert.equal(loggedIn.data.mfaRequired, undefined);
+  });
+
+  test("enabled MFA blocks password-only login and accepts a valid TOTP code", async () => {
+    const password = "correct horse battery staple";
+    const user = await registerUser("mfa@example.com", password);
+
+    const setup = await request("/mfa/setup", {
+      method: "POST",
+      cookie: user.cookie
+    });
+    assert.equal(setup.response.status, 200);
+    assert.ok(setup.data.secret);
+    assert.ok(setup.data.otpauthUrl.startsWith("otpauth://totp/"));
+    assert.ok(setup.data.qrCode.startsWith("data:image/png;base64,"));
+
+    const badVerify = await request("/mfa/verify", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { token: "000000" }
+    });
+    assert.equal(badVerify.response.status, 401);
+
+    const token = await generate({ secret: setup.data.secret });
+    const verified = await request("/mfa/verify", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { token }
+    });
+    assert.equal(verified.response.status, 200);
+
+    const passwordOnly = await request("/auth/login", {
+      method: "POST",
+      body: { email: "mfa@example.com", password }
+    });
+    assert.equal(passwordOnly.response.status, 200);
+    assert.equal(passwordOnly.data.mfaRequired, true);
+    assert.equal(passwordOnly.data.sessionToken, undefined);
+
+    const wrongCode = await request("/auth/mfa", {
+      method: "POST",
+      body: { email: "mfa@example.com", password, token: "000000" }
+    });
+    assert.equal(wrongCode.response.status, 401);
+
+    const loggedIn = await request("/auth/mfa", {
+      method: "POST",
+      body: { email: "mfa@example.com", password, token: await generate({ secret: setup.data.secret }) }
+    });
+    assert.equal(loggedIn.response.status, 200);
+    assert.equal(loggedIn.data.user.email, "mfa@example.com");
+    assert.equal(loggedIn.data.user.mfaEnabled, true);
+    sessionCookie(loggedIn.response);
+  });
+
+  test("MFA can be disabled with password and current code", async () => {
+    const password = "correct horse battery staple";
+    const user = await registerUser("disable-mfa@example.com", password);
+    const setup = await request("/mfa/setup", { method: "POST", cookie: user.cookie });
+    assert.equal(setup.response.status, 200);
+
+    const enabled = await request("/mfa/verify", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { token: await generate({ secret: setup.data.secret }) }
+    });
+    assert.equal(enabled.response.status, 200);
+
+    const badDisable = await request("/mfa/disable", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { password: "wrong password", token: await generate({ secret: setup.data.secret }) }
+    });
+    assert.equal(badDisable.response.status, 401);
+
+    const disabled = await request("/mfa/disable", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { password, token: await generate({ secret: setup.data.secret }) }
+    });
+    assert.equal(disabled.response.status, 200);
+
+    const loggedIn = await request("/auth/login", {
+      method: "POST",
+      body: { email: "disable-mfa@example.com", password }
+    });
+    assert.equal(loggedIn.response.status, 200);
+    assert.equal(loggedIn.data.user.mfaEnabled, false);
+    assert.equal(loggedIn.data.mfaRequired, undefined);
   });
 });

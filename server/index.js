@@ -4,6 +4,8 @@ import cors from "cors";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { pathToFileURL } from "node:url";
+import { generateSecret, generateURI, verify } from "otplib";
+import QRCode from "qrcode";
 import { db, getSessionUser, logAudit } from "./db.js";
 import {
   decryptJson,
@@ -17,6 +19,7 @@ import {
 export const app = express();
 const PORT = process.env.PORT || 4000;
 const SESSION_DAYS = 7;
+const TOTP_ISSUER = "Developer Secret Vault";
 
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
@@ -34,7 +37,7 @@ app.use(
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 12,
+  limit: process.env.NODE_ENV === "test" ? 1000 : 12,
   standardHeaders: true,
   legacyHeaders: false
 });
@@ -85,6 +88,19 @@ function createSession(userId, res) {
 
   res.cookie("session", token, sessionCookieOptions());
   return token;
+}
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    email: user.email,
+    mfaEnabled: Boolean(user.totp_enabled)
+  };
+}
+
+async function verifyTotp(secret, token) {
+  const result = await verify({ secret, token: String(token || "").replace(/\s/g, "") });
+  return result.valid;
 }
 
 function getSecretForUser(secretId, userId) {
@@ -142,7 +158,7 @@ app.post("/api/auth/register", authLimiter, async (req, res) => {
     const sessionToken = createSession(result.lastInsertRowid, res);
     logAudit(result.lastInsertRowid, "registered", "user", result.lastInsertRowid);
     res.status(201).json({
-      user: { id: result.lastInsertRowid, email: email.toLowerCase() },
+      user: { id: result.lastInsertRowid, email: email.toLowerCase(), mfaEnabled: false },
       sessionToken: req.body.client === "cli" ? sessionToken : undefined
     });
   } catch (error) {
@@ -158,10 +174,35 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
     return res.status(401).json({ error: "Invalid email or password" });
   }
 
+  if (user.totp_enabled) {
+    return res.json({ mfaRequired: true, email: user.email });
+  }
+
   const sessionToken = createSession(user.id, res);
   logAudit(user.id, "logged_in", "user", user.id);
   res.json({
-    user: { id: user.id, email: user.email },
+    user: publicUser(user),
+    sessionToken: req.body.client === "cli" ? sessionToken : undefined
+  });
+});
+
+app.post("/api/auth/mfa", authLimiter, async (req, res) => {
+  const { email, password, token } = req.body;
+  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(String(email || "").toLowerCase());
+
+  if (
+    !user ||
+    !user.totp_enabled ||
+    !(await argon2.verify(user.password_hash, password || "")) ||
+    !(await verifyTotp(user.totp_secret, token))
+  ) {
+    return res.status(401).json({ error: "Invalid email, password, or authenticator code" });
+  }
+
+  const sessionToken = createSession(user.id, res);
+  logAudit(user.id, "logged_in_mfa", "user", user.id);
+  res.json({
+    user: publicUser(user),
     sessionToken: req.body.client === "cli" ? sessionToken : undefined
   });
 });
@@ -177,7 +218,61 @@ app.post("/api/auth/logout", requireAuth, (req, res) => {
 });
 
 app.get("/api/me", requireAuth, (req, res) => {
-  res.json({ user: req.user });
+  const user = db.prepare("SELECT id, email, totp_enabled FROM users WHERE id = ?").get(req.user.id);
+  res.json({ user: publicUser(user) });
+});
+
+app.get("/api/mfa/status", requireAuth, (req, res) => {
+  const user = db.prepare("SELECT totp_enabled FROM users WHERE id = ?").get(req.user.id);
+  res.json({ enabled: Boolean(user.totp_enabled) });
+});
+
+app.post("/api/mfa/setup", requireAuth, async (req, res) => {
+  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id);
+  if (user.totp_enabled) return res.status(409).json({ error: "MFA is already enabled" });
+
+  const secret = generateSecret();
+  const otpauthUrl = generateURI({ issuer: TOTP_ISSUER, label: user.email, secret });
+  const qrCode = await QRCode.toDataURL(otpauthUrl);
+
+  db.prepare("UPDATE users SET totp_pending_secret = ? WHERE id = ?").run(secret, req.user.id);
+  logAudit(req.user.id, "mfa_setup_started", "user", req.user.id);
+  res.json({ secret, otpauthUrl, qrCode });
+});
+
+app.post("/api/mfa/verify", requireAuth, async (req, res) => {
+  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id);
+  if (user.totp_enabled) return res.status(409).json({ error: "MFA is already enabled" });
+  if (!user.totp_pending_secret) return res.status(400).json({ error: "Start MFA setup first" });
+  if (!(await verifyTotp(user.totp_pending_secret, req.body.token))) {
+    return res.status(401).json({ error: "Invalid authenticator code" });
+  }
+
+  db.prepare(`
+    UPDATE users
+    SET totp_secret = ?, totp_pending_secret = NULL, totp_enabled = 1, totp_enabled_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(user.totp_pending_secret, req.user.id);
+  logAudit(req.user.id, "mfa_enabled", "user", req.user.id);
+  res.json({ ok: true });
+});
+
+app.post("/api/mfa/disable", requireAuth, async (req, res) => {
+  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id);
+  if (!user.totp_enabled) return res.status(400).json({ error: "MFA is not enabled" });
+
+  const passwordOk = await argon2.verify(user.password_hash, req.body.password || "");
+  if (!passwordOk || !(await verifyTotp(user.totp_secret, req.body.token))) {
+    return res.status(401).json({ error: "Password or authenticator code check failed" });
+  }
+
+  db.prepare(`
+    UPDATE users
+    SET totp_secret = NULL, totp_pending_secret = NULL, totp_enabled = 0, totp_enabled_at = NULL
+    WHERE id = ?
+  `).run(req.user.id);
+  logAudit(req.user.id, "mfa_disabled", "user", req.user.id);
+  res.json({ ok: true });
 });
 
 app.get("/api/projects", requireAuth, (req, res) => {

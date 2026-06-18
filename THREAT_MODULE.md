@@ -11,6 +11,7 @@ This project is not production secrets infrastructure. The goal is to demonstrat
 - User master passwords
 - Password hashes
 - Vault encryption keys
+- TOTP shared secrets
 - API keys, database passwords, OAuth secrets, JWT secrets, SSH keys, and other stored secrets
 - Encrypted secret version history
 - Browser session tokens
@@ -44,6 +45,7 @@ Impact:
 
 - Secret metadata such as names, environments, project names, notes, timestamps, and audit logs may be exposed.
 - Secret values should remain encrypted.
+- TOTP shared secrets may be exposed.
 - Password hashes may be exposed and could be attacked offline.
 
 Controls:
@@ -60,12 +62,13 @@ An attacker attempts to guess a user's login password.
 Controls:
 
 - Passwords are hashed with Argon2id.
+- Optional TOTP MFA can be enabled for login.
 - Login attempts are rate limited.
 - Master-password re-entry is required before sensitive secret actions.
 
 Current gaps:
 
-- MFA is not implemented.
+- MFA recovery codes are not implemented.
 - Account lockout and suspicious login alerts are not implemented.
 
 ### Unauthorized Secret Access
@@ -141,6 +144,7 @@ Current gaps:
 - Vault key wrapping with a password-derived key
 - HTTP-only browser sessions
 - Bearer-token CLI sessions
+- Optional TOTP MFA for login
 - Master-password re-entry for sensitive operations
 - Audit logging for reveal, copy, create, edit, delete, version reveal, and restore actions
 - Login rate limiting
@@ -149,18 +153,19 @@ Current gaps:
 ## Known Limitations
 
 - Not production hardened
-- No MFA/TOTP yet
+- No MFA recovery codes yet
 - No team sharing or RBAC yet
 - No hosted HTTPS deployment
 - SQLite local storage only
 - Uses Node's experimental `node:sqlite` module
 - Metadata is not encrypted
+- TOTP shared secrets are not separately encrypted
 - CLI session token rotation is not implemented
 - Automated tests cover core backend security paths, but broader frontend and CLI coverage is still limited
 
 ## Future Hardening
 
-- Add TOTP MFA and recovery codes
+- Add MFA recovery codes
 - Add CLI token rotation
 - Add team workspaces and RBAC
 - Add secret access policies

@@ -86,13 +86,21 @@ function AuthScreen({ onAuthed }) {
   const [mode, setMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaToken, setMfaToken] = useState("");
   const [error, setError] = useState("");
 
   async function submit(event) {
     event.preventDefault();
     setError("");
     try {
-      const data = await api(`/auth/${mode}`, { method: "POST", body: { email, password } });
+      const data = mfaRequired
+        ? await api("/auth/mfa", { method: "POST", body: { email, password, token: mfaToken } })
+        : await api(`/auth/${mode}`, { method: "POST", body: { email, password } });
+      if (data.mfaRequired) {
+        setMfaRequired(true);
+        return;
+      }
       onAuthed(data.user);
     } catch (err) {
       setError(err.message);
@@ -111,8 +119,8 @@ function AuthScreen({ onAuthed }) {
         </div>
 
         <div className="segmented">
-          <button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Login</button>
-          <button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>Register</button>
+          <button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setMfaRequired(false); }}>Login</button>
+          <button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMfaRequired(false); }}>Register</button>
         </div>
 
         <form onSubmit={submit} className="stack">
@@ -130,10 +138,22 @@ function AuthScreen({ onAuthed }) {
               required
             />
           </label>
+          {mfaRequired && (
+            <label>
+              Authenticator code
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={mfaToken}
+                onChange={(event) => setMfaToken(event.target.value)}
+                required
+              />
+            </label>
+          )}
           {error && <p className="error">{error}</p>}
           <button className="primary" type="submit">
             <Lock size={18} />
-            {mode === "login" ? "Unlock vault" : "Create vault"}
+            {mfaRequired ? "Verify code" : mode === "login" ? "Unlock vault" : "Create vault"}
           </button>
         </form>
       </section>
@@ -216,6 +236,7 @@ function VaultScreen({ user, onLogout }) {
           </div>
         </div>
         <ProjectForm onCreated={refresh} />
+        <MfaPanel initialEnabled={user.mfaEnabled} />
         <button className="ghost full" onClick={logout}><LogOut size={17} /> Logout</button>
       </aside>
 
@@ -312,6 +333,103 @@ function RotationOverview({ summary, activeFilter, onFilter }) {
           <strong>{metric.value}</strong>
         </button>
       ))}
+    </section>
+  );
+}
+
+function MfaPanel({ initialEnabled }) {
+  const [enabled, setEnabled] = useState(Boolean(initialEnabled));
+  const [setup, setSetup] = useState(null);
+  const [token, setToken] = useState("");
+  const [password, setPassword] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api("/mfa/status")
+      .then((data) => setEnabled(data.enabled))
+      .catch(() => {});
+  }, []);
+
+  async function startSetup() {
+    setError("");
+    setNotice("");
+    try {
+      const data = await api("/mfa/setup", { method: "POST" });
+      setSetup(data);
+      setToken("");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function verifySetup(event) {
+    event.preventDefault();
+    setError("");
+    try {
+      await api("/mfa/verify", { method: "POST", body: { token } });
+      setEnabled(true);
+      setSetup(null);
+      setToken("");
+      setNotice("MFA enabled");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function disable(event) {
+    event.preventDefault();
+    setError("");
+    try {
+      await api("/mfa/disable", { method: "POST", body: { password, token } });
+      setEnabled(false);
+      setPassword("");
+      setToken("");
+      setNotice("MFA disabled");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  return (
+    <section className="sidebar-form security-panel">
+      <h2>Account security</h2>
+      <p className="muted">{enabled ? "Authenticator MFA is enabled." : "Authenticator MFA is optional."}</p>
+
+      {!enabled && !setup && (
+        <button className="secondary full" type="button" onClick={startSetup}>
+          <ShieldCheck size={17} /> Set up MFA
+        </button>
+      )}
+
+      {!enabled && setup && (
+        <form className="stack" onSubmit={verifySetup}>
+          <img className="qr-code" src={setup.qrCode} alt="Authenticator QR code" />
+          <code className="manual-code">{setup.secret}</code>
+          <label>
+            Authenticator code
+            <input inputMode="numeric" value={token} onChange={(event) => setToken(event.target.value)} required />
+          </label>
+          <button className="primary" type="submit">Enable MFA</button>
+        </form>
+      )}
+
+      {enabled && (
+        <form className="stack" onSubmit={disable}>
+          <label>
+            Master password
+            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+          </label>
+          <label>
+            Authenticator code
+            <input inputMode="numeric" value={token} onChange={(event) => setToken(event.target.value)} required />
+          </label>
+          <button className="secondary full" type="submit">Disable MFA</button>
+        </form>
+      )}
+
+      {notice && <p className="notice compact-notice">{notice}</p>}
+      {error && <p className="error">{error}</p>}
     </section>
   );
 }

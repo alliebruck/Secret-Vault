@@ -125,11 +125,20 @@ async function login(args) {
   const apiUrl = args.api || DEFAULT_API_URL;
   const email = args.email || await prompt("Email: ");
   const password = args.password || await prompt("Master password: ", { silent: true });
-  const data = await request("/auth/login", {
+  let data = await request("/auth/login", {
     method: "POST",
     apiUrl,
     body: { email, password, client: "cli" }
   });
+
+  if (data.mfaRequired) {
+    const token = args.token || await prompt("Authenticator code: ");
+    data = await request("/auth/mfa", {
+      method: "POST",
+      apiUrl,
+      body: { email, password, token, client: "cli" }
+    });
+  }
 
   await writeConfig({ apiUrl, sessionToken: data.sessionToken, email: data.user.email });
   console.log(`Logged in as ${data.user.email}`);

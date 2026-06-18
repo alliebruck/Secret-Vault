@@ -18,6 +18,10 @@ db.exec(`
     password_hash TEXT NOT NULL,
     vault_key_salt TEXT NOT NULL,
     encrypted_vault_key TEXT NOT NULL,
+    totp_secret TEXT,
+    totp_pending_secret TEXT,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_enabled_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -77,6 +81,20 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 `);
+
+const userColumns = db.prepare("PRAGMA table_info(users)").all().map((column) => column.name);
+if (!userColumns.includes("totp_secret")) {
+  db.exec("ALTER TABLE users ADD COLUMN totp_secret TEXT");
+}
+if (!userColumns.includes("totp_pending_secret")) {
+  db.exec("ALTER TABLE users ADD COLUMN totp_pending_secret TEXT");
+}
+if (!userColumns.includes("totp_enabled")) {
+  db.exec("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
+}
+if (!userColumns.includes("totp_enabled_at")) {
+  db.exec("ALTER TABLE users ADD COLUMN totp_enabled_at TEXT");
+}
 
 export function getSessionUser(tokenHash) {
   return db
