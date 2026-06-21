@@ -8,6 +8,7 @@ The app is built as a small-team developer vault: users can organize secrets by 
 
 - User registration and login
 - Optional TOTP MFA with authenticator apps
+- One-time MFA recovery codes
 - Argon2id password hashing
 - HTTP-only browser sessions
 - Project folders and environment labels
@@ -46,7 +47,7 @@ The core security model:
 - Secret values are encrypted with AES-256-GCM before being written to SQLite.
 - Previous secret versions are also stored encrypted.
 - Sensitive actions require master-password re-entry.
-- Users can optionally require a TOTP authenticator code during login.
+- Users can optionally require a TOTP authenticator code during login and receive one-time recovery codes.
 - Reveal, copy, edit, delete, version reveal, and restore actions are audit logged.
 - Browser sessions use HTTP-only cookies.
 - CLI sessions use bearer tokens stored locally in `~/.vaultx/config.json`.
@@ -175,7 +176,6 @@ npm run vaultx -- run --project billing-api --env dev -- node -e "console.log(pr
 ## Roadmap
 
 - Team workspaces and RBAC
-- MFA recovery codes
 - CLI token rotation
 - Secret import/export
 - Encrypted backup flow

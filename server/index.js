@@ -20,6 +20,8 @@ export const app = express();
 const PORT = process.env.PORT || 4000;
 const SESSION_DAYS = 7;
 const TOTP_ISSUER = "Developer Secret Vault";
+const RECOVERY_CODE_COUNT = 10;
+const RECOVERY_CODE_LENGTH = 10;
 
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
@@ -99,8 +101,60 @@ function publicUser(user) {
 }
 
 async function verifyTotp(secret, token) {
-  const result = await verify({ secret, token: String(token || "").replace(/\s/g, "") });
-  return result.valid;
+  try {
+    const result = await verify({ secret, token: String(token || "").replace(/\s/g, "") });
+    return result.valid;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeRecoveryCode(code) {
+  return String(code || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+}
+
+function makeRecoveryCode() {
+  let code = "";
+  while (code.length < RECOVERY_CODE_LENGTH) {
+    code += randomToken(8).replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  }
+  const compact = code.slice(0, RECOVERY_CODE_LENGTH);
+  return `${compact.slice(0, 5)}-${compact.slice(5)}`;
+}
+
+function createRecoveryCodes(userId) {
+  const codes = [];
+  db.prepare("DELETE FROM mfa_recovery_codes WHERE user_id = ?").run(userId);
+
+  for (let index = 0; index < RECOVERY_CODE_COUNT; index += 1) {
+    const code = makeRecoveryCode();
+    codes.push(code);
+    db.prepare(`
+      INSERT INTO mfa_recovery_codes (user_id, code_hash)
+      VALUES (?, ?)
+    `).run(userId, hashToken(normalizeRecoveryCode(code)));
+  }
+
+  return codes;
+}
+
+function getRecoveryCodesRemaining(userId) {
+  const row = db
+    .prepare("SELECT COUNT(*) AS remaining FROM mfa_recovery_codes WHERE user_id = ? AND used_at IS NULL")
+    .get(userId);
+  return row.remaining;
+}
+
+function consumeRecoveryCode(userId, code) {
+  const normalized = normalizeRecoveryCode(code);
+  if (!normalized) return false;
+
+  const result = db.prepare(`
+    UPDATE mfa_recovery_codes
+    SET used_at = CURRENT_TIMESTAMP
+    WHERE user_id = ? AND code_hash = ? AND used_at IS NULL
+  `).run(userId, hashToken(normalized));
+  return result.changes === 1;
 }
 
 function getSecretForUser(secretId, userId) {
@@ -193,17 +247,26 @@ app.post("/api/auth/mfa", authLimiter, async (req, res) => {
   if (
     !user ||
     !user.totp_enabled ||
-    !(await argon2.verify(user.password_hash, password || "")) ||
-    !(await verifyTotp(user.totp_secret, token))
+    !(await argon2.verify(user.password_hash, password || ""))
   ) {
     return res.status(401).json({ error: "Invalid email, password, or authenticator code" });
   }
 
+  let usedRecoveryCode = false;
+  if (!(await verifyTotp(user.totp_secret, token))) {
+    usedRecoveryCode = consumeRecoveryCode(user.id, token);
+  }
+
+  if (!usedRecoveryCode && !(await verifyTotp(user.totp_secret, token))) {
+    return res.status(401).json({ error: "Invalid email, password, or authenticator code" });
+  }
+
   const sessionToken = createSession(user.id, res);
-  logAudit(user.id, "logged_in_mfa", "user", user.id);
+  logAudit(user.id, usedRecoveryCode ? "logged_in_recovery_code" : "logged_in_mfa", "user", user.id);
   res.json({
     user: publicUser(user),
-    sessionToken: req.body.client === "cli" ? sessionToken : undefined
+    sessionToken: req.body.client === "cli" ? sessionToken : undefined,
+    recoveryCodesRemaining: usedRecoveryCode ? getRecoveryCodesRemaining(user.id) : undefined
   });
 });
 
@@ -224,7 +287,10 @@ app.get("/api/me", requireAuth, (req, res) => {
 
 app.get("/api/mfa/status", requireAuth, (req, res) => {
   const user = db.prepare("SELECT totp_enabled FROM users WHERE id = ?").get(req.user.id);
-  res.json({ enabled: Boolean(user.totp_enabled) });
+  res.json({
+    enabled: Boolean(user.totp_enabled),
+    recoveryCodesRemaining: Boolean(user.totp_enabled) ? getRecoveryCodesRemaining(req.user.id) : 0
+  });
 });
 
 app.post("/api/mfa/setup", requireAuth, async (req, res) => {
@@ -248,13 +314,22 @@ app.post("/api/mfa/verify", requireAuth, async (req, res) => {
     return res.status(401).json({ error: "Invalid authenticator code" });
   }
 
-  db.prepare(`
-    UPDATE users
-    SET totp_secret = ?, totp_pending_secret = NULL, totp_enabled = 1, totp_enabled_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run(user.totp_pending_secret, req.user.id);
+  db.prepare("BEGIN").run();
+  let recoveryCodes;
+  try {
+    db.prepare(`
+      UPDATE users
+      SET totp_secret = ?, totp_pending_secret = NULL, totp_enabled = 1, totp_enabled_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(user.totp_pending_secret, req.user.id);
+    recoveryCodes = createRecoveryCodes(req.user.id);
+    db.prepare("COMMIT").run();
+  } catch (error) {
+    db.prepare("ROLLBACK").run();
+    throw error;
+  }
   logAudit(req.user.id, "mfa_enabled", "user", req.user.id);
-  res.json({ ok: true });
+  res.json({ ok: true, recoveryCodes });
 });
 
 app.post("/api/mfa/disable", requireAuth, async (req, res) => {
@@ -266,11 +341,19 @@ app.post("/api/mfa/disable", requireAuth, async (req, res) => {
     return res.status(401).json({ error: "Password or authenticator code check failed" });
   }
 
-  db.prepare(`
-    UPDATE users
-    SET totp_secret = NULL, totp_pending_secret = NULL, totp_enabled = 0, totp_enabled_at = NULL
-    WHERE id = ?
-  `).run(req.user.id);
+  db.prepare("BEGIN").run();
+  try {
+    db.prepare(`
+      UPDATE users
+      SET totp_secret = NULL, totp_pending_secret = NULL, totp_enabled = 0, totp_enabled_at = NULL
+      WHERE id = ?
+    `).run(req.user.id);
+    db.prepare("DELETE FROM mfa_recovery_codes WHERE user_id = ?").run(req.user.id);
+    db.prepare("COMMIT").run();
+  } catch (error) {
+    db.prepare("ROLLBACK").run();
+    throw error;
+  }
   logAudit(req.user.id, "mfa_disabled", "user", req.user.id);
   res.json({ ok: true });
 });

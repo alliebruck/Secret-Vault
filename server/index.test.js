@@ -413,6 +413,13 @@ describe("TOTP MFA", () => {
       body: { token }
     });
     assert.equal(verified.response.status, 200);
+    assert.equal(verified.data.recoveryCodes.length, 10);
+    assert.match(verified.data.recoveryCodes[0], /^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
+
+    const mfaUser = db.prepare("SELECT id FROM users WHERE email = ?").get("mfa@example.com");
+    const storedRecoveryCodes = db.prepare("SELECT code_hash, used_at FROM mfa_recovery_codes WHERE user_id = ?").all(mfaUser.id);
+    assert.equal(storedRecoveryCodes.length, 10);
+    assert.equal(storedRecoveryCodes.some((row) => row.code_hash.includes(verified.data.recoveryCodes[0])), false);
 
     const passwordOnly = await request("/auth/login", {
       method: "POST",
@@ -436,6 +443,35 @@ describe("TOTP MFA", () => {
     assert.equal(loggedIn.data.user.email, "mfa@example.com");
     assert.equal(loggedIn.data.user.mfaEnabled, true);
     sessionCookie(loggedIn.response);
+  });
+
+  test("recovery codes can be used once for MFA login", async () => {
+    const password = "correct horse battery staple";
+    const user = await registerUser("recovery@example.com", password);
+    const setup = await request("/mfa/setup", { method: "POST", cookie: user.cookie });
+    assert.equal(setup.response.status, 200);
+
+    const enabled = await request("/mfa/verify", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { token: await generate({ secret: setup.data.secret }) }
+    });
+    assert.equal(enabled.response.status, 200);
+    const recoveryCode = enabled.data.recoveryCodes[0];
+
+    const loggedIn = await request("/auth/mfa", {
+      method: "POST",
+      body: { email: "recovery@example.com", password, token: recoveryCode }
+    });
+    assert.equal(loggedIn.response.status, 200);
+    assert.equal(loggedIn.data.user.email, "recovery@example.com");
+    assert.equal(loggedIn.data.recoveryCodesRemaining, 9);
+
+    const reused = await request("/auth/mfa", {
+      method: "POST",
+      body: { email: "recovery@example.com", password, token: recoveryCode }
+    });
+    assert.equal(reused.response.status, 401);
   });
 
   test("MFA can be disabled with password and current code", async () => {

@@ -132,7 +132,7 @@ async function login(args) {
   });
 
   if (data.mfaRequired) {
-    const token = args.token || await prompt("Authenticator code: ");
+    const token = args.token || await prompt("Authenticator or recovery code: ");
     data = await request("/auth/mfa", {
       method: "POST",
       apiUrl,

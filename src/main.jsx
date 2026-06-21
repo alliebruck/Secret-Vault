@@ -140,9 +140,9 @@ function AuthScreen({ onAuthed }) {
           </label>
           {mfaRequired && (
             <label>
-              Authenticator code
+              Authenticator or recovery code
               <input
-                inputMode="numeric"
+                inputMode="text"
                 autoComplete="one-time-code"
                 value={mfaToken}
                 onChange={(event) => setMfaToken(event.target.value)}
@@ -385,6 +385,8 @@ function Modal({ title, children, onClose }) {
 function MfaPanel({ initialEnabled }) {
   const [enabled, setEnabled] = useState(Boolean(initialEnabled));
   const [setup, setSetup] = useState(null);
+  const [recoveryCodes, setRecoveryCodes] = useState([]);
+  const [recoveryCodesRemaining, setRecoveryCodesRemaining] = useState(0);
   const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
   const [notice, setNotice] = useState("");
@@ -392,7 +394,10 @@ function MfaPanel({ initialEnabled }) {
 
   useEffect(() => {
     api("/mfa/status")
-      .then((data) => setEnabled(data.enabled))
+      .then((data) => {
+        setEnabled(data.enabled);
+        setRecoveryCodesRemaining(data.recoveryCodesRemaining || 0);
+      })
       .catch(() => {});
   }, []);
 
@@ -402,6 +407,7 @@ function MfaPanel({ initialEnabled }) {
     try {
       const data = await api("/mfa/setup", { method: "POST" });
       setSetup(data);
+      setRecoveryCodes([]);
       setToken("");
     } catch (err) {
       setError(err.message);
@@ -412,9 +418,11 @@ function MfaPanel({ initialEnabled }) {
     event.preventDefault();
     setError("");
     try {
-      await api("/mfa/verify", { method: "POST", body: { token } });
+      const data = await api("/mfa/verify", { method: "POST", body: { token } });
       setEnabled(true);
       setSetup(null);
+      setRecoveryCodes(data.recoveryCodes || []);
+      setRecoveryCodesRemaining(data.recoveryCodes?.length || 0);
       setToken("");
       setNotice("MFA enabled");
     } catch (err) {
@@ -428,6 +436,8 @@ function MfaPanel({ initialEnabled }) {
     try {
       await api("/mfa/disable", { method: "POST", body: { password, token } });
       setEnabled(false);
+      setRecoveryCodes([]);
+      setRecoveryCodesRemaining(0);
       setPassword("");
       setToken("");
       setNotice("MFA disabled");
@@ -458,8 +468,21 @@ function MfaPanel({ initialEnabled }) {
         </form>
       )}
 
+      {enabled && recoveryCodes.length > 0 && (
+        <div className="recovery-codes">
+          <p className="muted">Save these one-time recovery codes now. They will not be shown again.</p>
+          <div className="recovery-code-grid">
+            {recoveryCodes.map((code) => <code key={code}>{code}</code>)}
+          </div>
+          <button className="secondary full" type="button" onClick={() => setRecoveryCodes([])}>
+            I saved these codes
+          </button>
+        </div>
+      )}
+
       {enabled && (
         <form className="stack" onSubmit={disable}>
+          {recoveryCodes.length === 0 && <p className="muted">{recoveryCodesRemaining} recovery codes remaining.</p>}
           <label>
             Master password
             <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />
