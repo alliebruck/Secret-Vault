@@ -23,6 +23,7 @@ The app is built as a small-team developer vault: users can organize secrets by 
 - Audit logs for sensitive actions
 - Secret editing with encrypted version history
 - Restore previous secret versions
+- Master-password-gated encrypted JSON export
 - Node.js CLI for listing, retrieving, and injecting secrets
 
 ## Tech Stack
@@ -49,6 +50,7 @@ The core security model:
 - Sensitive actions require master-password re-entry.
 - Users can optionally require a TOTP authenticator code during login and receive one-time recovery codes.
 - Reveal, copy, edit, delete, version reveal, and restore actions are audit logged.
+- Vault export requires master-password re-entry and downloads encrypted secret values only.
 - Browser sessions use HTTP-only cookies.
 - CLI sessions use bearer tokens stored locally in `~/.vaultx/config.json`.
 - The CLI never stores the master password.
@@ -155,7 +157,8 @@ npm run vaultx -- run --project billing-api --env dev -- node -e "console.log(pr
 8. Reveal a previous encrypted version.
 9. Restore a previous version.
 10. Confirm audit events were recorded.
-11. Use the CLI to list and retrieve the same secret.
+11. Download an encrypted vault export from Account security.
+12. Use the CLI to list and retrieve the same secret.
 
 ## Encryption Flow
 
@@ -171,19 +174,19 @@ npm run vaultx -- run --project billing-api --env dev -- node -e "console.log(pr
 - The app is single-user scoped internally; team sharing and RBAC are not implemented yet.
 - There is no hosted production deployment.
 - The CLI stores a local session token and supports logout, but token rotation is not implemented yet.
+- Encrypted export is implemented, but import/restore from an export file is not implemented yet.
 - This is not intended to replace production systems like HashiCorp Vault, AWS Secrets Manager, Doppler, Infisical, or 1Password Secrets Automation.
 
 ## Roadmap
 
 - Team workspaces and RBAC
 - CLI token rotation
-- Secret import/export
-- Encrypted backup flow
+- Secret import from encrypted exports
 - PostgreSQL migration
 
 ## Resume Summary
 
-Built a full-stack developer secrets vault using React, Express, and Node.js with Argon2id authentication, AES-256-GCM encrypted secret storage, encrypted version history, audit logging, and a CLI for securely injecting secrets into local development workflows.
+Built a full-stack developer secrets vault using React, Express, and Node.js with Argon2id authentication, AES-256-GCM encrypted secret storage, encrypted version history, audit logging, encrypted vault export, and a CLI for securely injecting secrets into local development workflows.
 
 ## Security Documentation
 

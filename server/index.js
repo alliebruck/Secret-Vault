@@ -358,6 +358,67 @@ app.post("/api/mfa/disable", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+app.post("/api/export", requireAuth, async (req, res) => {
+  try {
+    await verifyPasswordAndGetVaultKey(req.user.id, req.body.password || "");
+  } catch (error) {
+    return res.status(401).json({ error: "Password check failed" });
+  }
+
+  const projects = db.prepare(`
+    SELECT id, name, description, created_at
+    FROM projects
+    WHERE user_id = ?
+    ORDER BY name
+  `).all(req.user.id);
+
+  const secrets = db.prepare(`
+    SELECT secrets.id, secrets.project_id, projects.name AS project_name,
+           secrets.name, secrets.environment, secrets.encrypted_value,
+           secrets.notes, secrets.expires_at, secrets.updated_at, secrets.created_at
+    FROM secrets
+    JOIN projects ON projects.id = secrets.project_id
+    WHERE secrets.user_id = ?
+    ORDER BY projects.name, secrets.environment, secrets.name
+  `).all(req.user.id);
+
+  const secretVersions = db.prepare(`
+    SELECT secret_versions.id, secret_versions.secret_id, secrets.name AS current_secret_name,
+           secret_versions.version_number, secret_versions.name, secret_versions.environment,
+           secret_versions.encrypted_value, secret_versions.notes, secret_versions.expires_at,
+           secret_versions.reason, secret_versions.created_at
+    FROM secret_versions
+    JOIN secrets ON secrets.id = secret_versions.secret_id
+    WHERE secret_versions.user_id = ?
+    ORDER BY secret_versions.secret_id, secret_versions.version_number
+  `).all(req.user.id);
+
+  const auditLogs = db.prepare(`
+    SELECT id, action, entity_type, entity_id, metadata, created_at
+    FROM audit_logs
+    WHERE user_id = ?
+    ORDER BY id
+  `).all(req.user.id);
+
+  logAudit(req.user.id, "exported", "vault", null, {
+    projects: projects.length,
+    secrets: secrets.length,
+    secretVersions: secretVersions.length
+  });
+
+  res.json({
+    export: {
+      schema: "developer-secret-vault.export.v1",
+      exportedAt: new Date().toISOString(),
+      user: { email: req.user.email },
+      projects,
+      secrets,
+      secretVersions,
+      auditLogs
+    }
+  });
+});
+
 app.get("/api/projects", requireAuth, (req, res) => {
   const projects = db
     .prepare("SELECT * FROM projects WHERE user_id = ? ORDER BY name")

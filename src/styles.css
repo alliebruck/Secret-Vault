@@ -241,6 +241,16 @@ textarea:focus {
   margin-top: 16px;
 }
 
+.security-panel h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.security-section {
+  border-top: 1px solid #edf2f7;
+  padding-top: 16px;
+}
+
 .qr-code {
   width: 160px;
   max-width: 100%;

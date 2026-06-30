@@ -343,6 +343,81 @@ describe("security checks", () => {
   });
 });
 
+describe("encrypted export", () => {
+  test("requires authentication and a valid master password", async () => {
+    const unauthenticated = await request("/export", {
+      method: "POST",
+      body: { password: "anything" }
+    });
+    assert.equal(unauthenticated.response.status, 401);
+    assert.equal(unauthenticated.data.error, "Authentication required");
+
+    const user = await registerUser("export-password@example.com");
+    const wrongPassword = await request("/export", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { password: "wrong password" }
+    });
+    assert.equal(wrongPassword.response.status, 401);
+    assert.equal(wrongPassword.data.error, "Password check failed");
+  });
+
+  test("downloads only the authenticated user's encrypted vault data", async () => {
+    const owner = await registerUser("export-owner@example.com");
+    const ownerProject = await createProject(owner.cookie, "export-api");
+    const ownerSecretId = await createSecret(owner.cookie, ownerProject.id, owner.password, {
+      name: "EXPORT_TOKEN",
+      value: "plain-export-secret",
+      notes: "owner export note"
+    });
+    await editSecret(owner.cookie, ownerSecretId, owner.password, {
+      name: "EXPORT_TOKEN",
+      value: "rotated-export-secret",
+      notes: "rotated owner export note"
+    });
+
+    const other = await registerUser("export-other@example.com");
+    const otherProject = await createProject(other.cookie, "other-export-api");
+    await createSecret(other.cookie, otherProject.id, other.password, {
+      name: "OTHER_TOKEN",
+      value: "other-plain-secret"
+    });
+
+    const exported = await request("/export", {
+      method: "POST",
+      cookie: owner.cookie,
+      body: { password: owner.password }
+    });
+    assert.equal(exported.response.status, 200);
+
+    const payload = exported.data.export;
+    const payloadText = JSON.stringify(payload);
+
+    assert.equal(payload.schema, "developer-secret-vault.export.v1");
+    assert.equal(payload.user.email, owner.email);
+    assert.equal(payload.projects.some((project) => project.name === "export-api"), true);
+    assert.equal(payload.projects.some((project) => project.name === "other-export-api"), false);
+    assert.equal(payload.secrets.length, 1);
+    assert.equal(payload.secretVersions.length, 1);
+    assert.equal(payload.secrets[0].name, "EXPORT_TOKEN");
+    assert.equal(payload.secrets[0].project_name, "export-api");
+    assert.ok(payload.secrets[0].encrypted_value.includes("AES-256-GCM"));
+    assert.ok(payload.secretVersions[0].encrypted_value.includes("AES-256-GCM"));
+    assert.equal(payloadText.includes("plain-export-secret"), false);
+    assert.equal(payloadText.includes("rotated-export-secret"), false);
+    assert.equal(payloadText.includes("other-plain-secret"), false);
+    assert.equal(payloadText.includes("export-other@example.com"), false);
+    assert.equal(payloadText.includes("OTHER_TOKEN"), false);
+
+    const exportAudit = db
+      .prepare("SELECT action, entity_type, metadata FROM audit_logs WHERE user_id = ? AND action = ?")
+      .get(db.prepare("SELECT id FROM users WHERE email = ?").get(owner.email).id, "exported");
+    assert.equal(exportAudit.action, "exported");
+    assert.equal(exportAudit.entity_type, "vault");
+    assert.equal(JSON.parse(exportAudit.metadata).secrets, 1);
+  });
+});
+
 describe("CLI sessions", () => {
   test("logout revokes bearer tokens", async () => {
     const registered = await request("/auth/register", {

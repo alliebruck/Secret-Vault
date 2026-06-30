@@ -18,6 +18,7 @@ This project is not production secrets infrastructure. The goal is to demonstrat
 - Browser session tokens
 - CLI bearer tokens
 - Audit logs
+- Encrypted vault exports
 - Local SQLite database
 
 ## Trust Boundaries
@@ -113,6 +114,7 @@ Controls:
 - Secret values are hidden by default.
 - Reveal/copy/edit/restore require master-password re-entry.
 - Version history allows restoring previous encrypted versions.
+- Vault export requires master-password re-entry and does not decrypt secret values into the export file.
 
 Current gaps:
 
@@ -148,7 +150,7 @@ Current gaps:
 - Optional TOTP MFA for login
 - Hashed one-time MFA recovery codes
 - Master-password re-entry for sensitive operations
-- Audit logging for reveal, copy, create, edit, delete, version reveal, and restore actions
+- Audit logging for reveal, copy, create, edit, delete, version reveal, restore, and export actions
 - Login rate limiting
 - User-scoped database queries
 
@@ -163,6 +165,7 @@ Current gaps:
 - TOTP shared secrets are not separately encrypted
 - MFA recovery code hashes are not separately encrypted
 - CLI session token rotation is not implemented
+- Import/restore from encrypted export files is not implemented
 - Automated tests cover core backend security paths, but broader frontend and CLI coverage is still limited
 
 ## Future Hardening
@@ -175,4 +178,4 @@ Current gaps:
 - Encrypt more metadata where practical
 - Add automated tests for authorization boundaries
 - Add suspicious activity alerts
-- Add backup and recovery design
+- Add import and recovery workflow for encrypted export files

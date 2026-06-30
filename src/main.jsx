@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Clipboard,
+  Download,
   Eye,
   EyeOff,
   History,
@@ -333,6 +334,7 @@ function VaultScreen({ user, onLogout }) {
       {showSecurity && (
         <Modal title="Account security" onClose={() => setShowSecurity(false)}>
           <MfaPanel initialEnabled={user.mfaEnabled} />
+          <ExportPanel />
         </Modal>
       )}
     </main>
@@ -495,6 +497,61 @@ function MfaPanel({ initialEnabled }) {
         </form>
       )}
 
+      {notice && <p className="notice compact-notice">{notice}</p>}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+function ExportPanel() {
+  const [password, setPassword] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    setExporting(true);
+    setNotice("");
+    setError("");
+
+    try {
+      const data = await api("/export", { method: "POST", body: { password } });
+      const blob = new Blob([JSON.stringify(data.export, null, 2)], {
+        type: "application/json"
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `developer-secret-vault-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setPassword("");
+      setNotice("Export downloaded");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <section className="security-panel security-section">
+      <div>
+        <h3>Encrypted export</h3>
+        <p className="muted">Download encrypted vault data.</p>
+      </div>
+      <form className="stack" onSubmit={submit}>
+        <label>
+          Master password
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        </label>
+        <button className="secondary full" type="submit" disabled={exporting}>
+          <Download size={17} /> {exporting ? "Exporting..." : "Download export"}
+        </button>
+      </form>
       {notice && <p className="notice compact-notice">{notice}</p>}
       {error && <p className="error">{error}</p>}
     </section>
