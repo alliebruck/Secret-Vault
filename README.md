@@ -1,185 +1,215 @@
-# Developer Secret Vault
+# Developer Secret Vault | Secure Secrets Management
 
-Developer Secret Vault is a full-stack security portfolio project for storing and using development secrets without persisting plaintext values. It combines envelope encryption, Argon2id authentication, optional TOTP MFA, encrypted version history, portable backup recovery, audit logging, and a CLI for injecting secrets into local commands.
+![Authentication](https://img.shields.io/badge/Authentication-Argon2id-success)
+![Encryption](https://img.shields.io/badge/Encryption-AES--256--GCM-blueviolet)
+![MFA](https://img.shields.io/badge/MFA-TOTP-orange)
+![Backend](https://img.shields.io/badge/Backend-Express-000000?logo=express)
+![Frontend](https://img.shields.io/badge/Frontend-React-61DAFB?logo=react&logoColor=black)
+![CLI](https://img.shields.io/badge/CLI-vaultx-green)
 
-The current application is a per-user vault intended for local demonstration and learning. It is not production secrets infrastructure or a replacement for a managed secrets platform.
+Developer Secret Vault is a full-stack security portfolio project that enables developers to securely store, organize, and use application secrets without persisting plaintext values. It combines envelope encryption, Argon2id authentication, optional TOTP MFA, encrypted version history, portable encrypted backups, audit logging, and a CLI for securely injecting secrets into local development workflows.
 
-![Vault dashboard with projects, filters, secrets, and audit log](docs/screenshots/dashboard.png)
+The project demonstrates secure authentication, authorization, encryption, key management, and developer tooling in a single end-to-end application.
 
-## Project Highlights
+> **Technical note:** This is a portfolio application intended to demonstrate secure software engineering practices. It is not a replacement for production secrets platforms such as HashiCorp Vault, AWS Secrets Manager, or Azure Key Vault.
 
-- **Envelope encryption:** every user receives a random vault key, which is wrapped using a key derived from their master password.
-- **Protected secret lifecycle:** secret creation, reveal, editing, version restoration, export, and import require master-password verification.
-- **Account security:** authentication uses Argon2id password hashes, HTTP-only sessions, optional TOTP MFA, and one-time recovery codes.
-- **Encrypted recovery:** portable v2 backups provide a read-only change preview, then restore secrets and version history without storing plaintext in the export file.
-- **Developer workflow:** the `vaultx` CLI lists and retrieves secrets or injects them into a child process as environment variables.
-- **Security visibility:** sensitive operations are recorded in a user-scoped audit log, and rotation dates surface secrets needing attention.
-- **Automated verification:** 14 backend tests cover core encryption, authorization, MFA, session, export, import, and tamper-rejection paths.
+---
 
-## Why I Built This
+## Screenshots
 
-The project explores the security decisions behind a developer secrets manager rather than treating encryption as a single database field. It demonstrates key derivation and wrapping, authenticated encryption, authorization boundaries, step-up password checks, MFA recovery, encrypted history, portable recovery, auditability, and safe CLI usage in one end-to-end application.
+| Dashboard | Login & MFA |
+| --- | --- |
+| ![](docs/screenshots/dashboard.png) | ![](docs/screenshots/login.png) |
 
-## Tech Stack
+### Encrypted Version History
 
-- React 19 and Vite
-- Express 5 and Node.js
-- SQLite via `node:sqlite`
-- Argon2id password hashing
-- AES-256-GCM authenticated encryption
-- TOTP MFA via `otplib`
-- Node.js CLI
-- Docker Compose
+![](docs/screenshots/version-history.png)
 
-## Architecture
+### CLI Secret Injection
 
-The React client and `vaultx` CLI communicate with an Express API. The API owns authentication, authorization, encryption, and SQLite access; clients never receive the user's raw vault key. Browser sessions use HTTP-only cookies, while the CLI uses a locally stored bearer token and requests the master password only when an operation must decrypt data.
+![](docs/screenshots/cli.png)
 
-![Developer Secret Vault architecture showing browser and CLI access through the Express API to authentication, encryption, key wrapping, and SQLite storage](docs/screenshots/architecture.png)
+---
 
-## Security Model
+## Key Features
 
-- Passwords are hashed with Argon2id before storage.
-- Each user receives a cryptographically random vault key.
-- A password-derived key encrypts the vault key.
-- AES-256-GCM encrypts current secret values and previous versions before database storage.
-- Sensitive secret operations require master-password re-entry.
-- Optional TOTP MFA protects login and includes hashed, one-time recovery codes.
-- Secret, project, version, export, import, and audit operations are scoped to the authenticated user.
-- Reveal, copy, create, edit, delete, version reveal, restore, export, and import actions are audited.
-- Browser sessions use HTTP-only cookies; CLI sessions use hashed bearer tokens.
-- The CLI stores its token in `~/.vaultx/config.json` and never stores the master password.
+- **Envelope encryption:** every user receives a randomly generated vault key wrapped using a password-derived encryption key.
+- **Strong authentication:** Argon2id password hashing with optional TOTP multi-factor authentication.
+- **Protected secret lifecycle:** master-password verification for reveal, edit, restore, export, and import operations.
+- **Encrypted version history:** previous secret values remain encrypted and can be restored safely.
+- **Portable encrypted backups:** export and restore secrets without storing plaintext values.
+- **Developer CLI:** securely retrieve or inject secrets into local processes as environment variables.
+- **Audit logging:** sensitive operations are recorded in a user-scoped audit log.
+- **Automated testing:** backend tests verify encryption, authorization, MFA, backup recovery, and tamper detection.
 
-For assumptions, attack surfaces, mitigations, and future hardening work, see the [threat model](./THREAT_MODULE.md).
+---
 
-## Run Locally
+## System Architecture
+
+![](docs/screenshots/architecture.png)
+
+The React web client and the `vaultx` CLI communicate with an Express API responsible for authentication, authorization, encryption, and SQLite access. Clients never receive the user's raw vault key. Browser sessions use HTTP-only cookies, while the CLI authenticates with a locally stored bearer token and requests the master password only when a secret must be decrypted.
+
+---
+
+## My Contributions
+
+Developer Secret Vault is a personal portfolio project that I designed and implemented.
+
+Key contributions include:
+
+- Designed an envelope encryption architecture using wrapped per-user vault keys
+- Implemented Argon2id authentication with optional TOTP multi-factor authentication
+- Built encrypted version history and portable encrypted backup/restore functionality
+- Developed the `vaultx` Node.js CLI for secret retrieval and environment variable injection
+- Implemented audit logging and step-up authentication for sensitive operations
+- Wrote automated backend tests covering encryption, authorization, MFA, export/import, and tamper detection
+
+---
+
+## Technology Stack
+
+| Area | Technologies |
+| --- | --- |
+| Frontend | React 19, Vite |
+| Backend | Node.js, Express 5 |
+| Database | SQLite (`node:sqlite`) |
+| Authentication | Argon2id, Express Session |
+| Encryption | AES-256-GCM Envelope Encryption |
+| MFA | TOTP (`otplib`) |
+| CLI | Node.js |
+| Containerization | Docker Compose |
+| Testing | Jest |
+
+---
+
+## Quick Start
 
 ### Prerequisites
 
-- Node.js 24 recommended
+- Node.js 24+
 - npm
 
-Install dependencies and start the API and web client:
+Install dependencies and start both the API and frontend:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The API runs at `http://localhost:4000`. If port 5173 is occupied, Vite may select another port and print it in the terminal.
+Open:
 
-Run the automated tests and production build:
+```
+http://localhost:5173
+```
+
+The API runs at:
+
+```
+http://localhost:4000
+```
+
+Run the automated tests:
 
 ```bash
 npm test
+```
+
+Build for production:
+
+```bash
 npm run build
 ```
 
-## Run With Docker
+---
 
-With Docker Desktop or Docker Engine and Compose installed:
+## Docker
 
 ```bash
 docker compose up --build
 ```
 
-Open `http://localhost:5173`. The API is exposed at `http://localhost:4000`, and SQLite data persists in `./data` on the host.
+Open:
 
-Stop the application with `Ctrl+C`, then remove the containers with:
+```
+http://localhost:5173
+```
+
+Stop the containers:
 
 ```bash
 docker compose down
 ```
 
+---
+
 ## CLI Usage
 
-The repository includes a local CLI named `vaultx`.
+Authenticate:
 
 ```bash
-# Authenticate and inspect the active account
 npm run vaultx -- login
-npm run vaultx -- whoami
-
-# List or retrieve secrets
-npm run vaultx -- list
-npm run vaultx -- list --project billing-api --env dev
-npm run vaultx -- get STRIPE_SECRET_KEY --project billing-api --env dev
-
-# Inject matching secrets into a child process
-npm run vaultx -- run --project billing-api --env dev -- npm start
-
-# Revoke the server session and remove the local token
-npm run vaultx -- logout
 ```
 
-For example:
+List secrets:
 
 ```bash
-npm run vaultx -- run --project billing-api --env dev -- node -e "console.log(process.env.STRIPE_SECRET_KEY)"
+npm run vaultx -- list
 ```
 
-## Test the Complete Workflow
+Retrieve a secret:
 
-1. Register or log in.
-2. Create a project and add a secret with an environment and expiration date.
-3. Re-enter the master password to save, reveal, and copy the secret.
-4. Edit its value, then reveal and restore an entry from encrypted version history.
-5. Confirm the sensitive actions appear in the audit log.
-6. Optionally enable TOTP MFA, save the recovery codes, and test an MFA-protected login.
-7. Under Account security, download a v2 encrypted export.
-8. Create or log into a second account and select **Restore from encrypted export**.
-9. Enter the second account's password as **Password for this account** and the exporting account's password as **Password used when backup was created**.
-10. Review the create, reuse, import, skip, and version counts, then explicitly confirm the restore.
-11. Confirm that the project, current secret, and version history were restored.
-12. Preview the same file again and confirm that the existing secret would be skipped rather than overwritten.
-13. Use the CLI to list, retrieve, and inject the restored secret.
+```bash
+npm run vaultx -- get STRIPE_SECRET_KEY --project billing-api --env dev
+```
 
-Only v2 exports support portable recovery. Export files remain sensitive because their password-wrapped key can be attacked offline; use a strong master password and store backups securely.
+Inject secrets into a local process:
 
-## Encryption and Recovery Flow
+```bash
+npm run vaultx -- run --project billing-api --env dev -- npm start
+```
 
-1. Registration creates a random vault key for the user.
-2. A password-derived key encrypts that vault key.
-3. Master-password verification unwraps the vault key for sensitive operations.
-4. AES-256-GCM encrypts secret values before SQLite storage.
-5. A v2 export contains ciphertext and the source password-wrapped vault key, never plaintext secret values.
-6. Import unwraps the source key with the backup password, decrypts values in server memory, and re-encrypts them with the destination account's vault key.
-7. Projects are merged by name; matching secrets are kept and skipped instead of overwritten.
+---
 
-## Known Limitations
+## Security Model
 
-- This is a portfolio application and has not been production hardened or independently audited.
-- The current design is per-user; team workspaces, sharing, and RBAC are not implemented.
-- Local development uses HTTP and there is no hosted production deployment.
-- SQLite uses Node's experimental `node:sqlite` interface in this version.
-- Secret metadata, TOTP secrets, and some operational records are not separately encrypted.
-- CLI token rotation and broader frontend and CLI test coverage are not implemented.
-- Backup import merges projects by name and skips matching secrets; it does not offer overwrite or interactive conflict resolution.
+- Passwords are hashed using Argon2id.
+- Each account receives a unique cryptographically random vault key.
+- Vault keys are wrapped using password-derived encryption keys.
+- Secret values and version history are encrypted using AES-256-GCM before database storage.
+- Sensitive operations require master-password re-authentication.
+- Optional TOTP MFA protects login.
+- Browser sessions use HTTP-only cookies.
+- CLI authentication uses hashed bearer tokens.
+- Sensitive actions are recorded in an audit log.
+
+For assumptions, attack surfaces, and future hardening work, see the [Threat Model](./THREAT_MODULE.md).
+
+---
 
 ## Roadmap
 
-- Regenerate MFA recovery codes without disabling MFA
-- Expand authorization, frontend, and CLI test coverage
-- Modularize the frontend and API route structure
-- Add CI and production deployment guidance
-- Add team workspaces and role-based access control
+- Regenerate MFA recovery codes
+- Expand frontend and CLI test coverage
+- Modularize frontend and API routes
+- Add CI/CD pipeline
+- Add PostgreSQL support
+- Add team workspaces and RBAC
 - Add CLI token rotation
-- Evaluate PostgreSQL support
 
-## Screenshots
+---
 
-### Login and MFA
+## Known Limitations
 
-![Login screen for Developer Secret Vault](docs/screenshots/login.png)
+- Portfolio application; not production hardened.
+- Per-user design only (no collaboration or RBAC).
+- Local HTTP development only.
+- SQLite backend.
+- No hosted deployment.
+- Backup merge skips conflicting secrets rather than overwriting them.
 
-### Add an Encrypted Secret
+---
 
-![Add encrypted secret form with project, environment, rotation, and password fields](docs/screenshots/secret-form.png)
+## License
 
-### Encrypted Version History
-
-![Secret version history with restore controls and audit trail](docs/screenshots/version-history.png)
-
-### CLI
-
-![CLI listing secrets and injecting a secret into a local command](docs/screenshots/cli.png)
+Provided for educational and portfolio purposes. No open-source license has been granted.
