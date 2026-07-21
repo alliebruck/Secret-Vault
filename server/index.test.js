@@ -393,7 +393,9 @@ describe("encrypted export", () => {
     const payload = exported.data.export;
     const payloadText = JSON.stringify(payload);
 
-    assert.equal(payload.schema, "developer-secret-vault.export.v1");
+    assert.equal(payload.schema, "developer-secret-vault.export.v2");
+    assert.ok(payload.keyEnvelope.salt);
+    assert.ok(payload.keyEnvelope.encryptedVaultKey.includes("AES-256-GCM"));
     assert.equal(payload.user.email, owner.email);
     assert.equal(payload.projects.some((project) => project.name === "export-api"), true);
     assert.equal(payload.projects.some((project) => project.name === "other-export-api"), false);
@@ -415,6 +417,145 @@ describe("encrypted export", () => {
     assert.equal(exportAudit.action, "exported");
     assert.equal(exportAudit.entity_type, "vault");
     assert.equal(JSON.parse(exportAudit.metadata).secrets, 1);
+  });
+
+  test("imports a portable export, preserves versions, and skips conflicts", async () => {
+    const password = "same portable backup password";
+    const source = await registerUser("import-source@example.com", password);
+    const sourceProject = await createProject(source.cookie, "portable-api");
+    const sourceSecretId = await createSecret(source.cookie, sourceProject.id, password, {
+      name: "PORTABLE_TOKEN",
+      value: "portable-old"
+    });
+    await editSecret(source.cookie, sourceSecretId, password, {
+      name: "PORTABLE_TOKEN",
+      value: "portable-current",
+      reason: "Before backup"
+    });
+    const exported = await request("/export", {
+      method: "POST",
+      cookie: source.cookie,
+      body: { password }
+    });
+
+    const target = await registerUser("import-target@example.com", password);
+    const previewed = await request("/import", {
+      method: "POST",
+      cookie: target.cookie,
+      body: { password, export: exported.data.export }
+    });
+    assert.equal(previewed.response.status, 200);
+    assert.deepEqual(previewed.data.preview.summary, {
+      projectsCreated: 1,
+      projectsReused: 0,
+      secretsImported: 1,
+      secretsSkipped: 0,
+      versionsImported: 1
+    });
+    assert.equal(previewed.data.preview.projects[0].action, "create");
+    assert.equal(previewed.data.preview.secrets[0].action, "import");
+    assert.equal((await request("/projects", { cookie: target.cookie })).data.projects.length, 0);
+    assert.equal((await request("/secrets", { cookie: target.cookie })).data.secrets.length, 0);
+    const targetUserId = db.prepare("SELECT id FROM users WHERE email = ?").get(target.email).id;
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM audit_logs WHERE user_id = ? AND action = 'imported'")
+        .get(targetUserId).count,
+      0
+    );
+
+    const imported = await request("/import", {
+      method: "POST",
+      cookie: target.cookie,
+      body: { password, export: exported.data.export, confirm: true }
+    });
+    assert.equal(imported.response.status, 200);
+    assert.deepEqual(imported.data.summary, {
+      projectsCreated: 1,
+      projectsReused: 0,
+      secretsImported: 1,
+      secretsSkipped: 0,
+      versionsImported: 1
+    });
+
+    const listed = await request("/secrets", { cookie: target.cookie });
+    const restored = listed.data.secrets.find((secret) => secret.name === "PORTABLE_TOKEN");
+    assert.ok(restored);
+    const revealed = await request(`/secrets/${restored.id}/reveal`, {
+      method: "POST",
+      cookie: target.cookie,
+      body: { password, action: "view" }
+    });
+    assert.equal(revealed.data.value, "portable-current");
+    const restoredVersions = await request(`/secrets/${restored.id}/versions`, { cookie: target.cookie });
+    assert.equal(restoredVersions.data.versions.length, 1);
+    const revealedVersion = await request(
+      `/secrets/${restored.id}/versions/${restoredVersions.data.versions[0].id}/reveal`,
+      { method: "POST", cookie: target.cookie, body: { password } }
+    );
+    assert.equal(revealedVersion.data.value, "portable-old");
+
+    const repeated = await request("/import", {
+      method: "POST",
+      cookie: target.cookie,
+      body: { password, export: exported.data.export }
+    });
+    assert.equal(repeated.response.status, 200);
+    assert.equal(repeated.data.preview.summary.projectsReused, 1);
+    assert.equal(repeated.data.preview.summary.secretsSkipped, 1);
+    assert.equal(repeated.data.preview.summary.versionsImported, 0);
+    assert.equal(repeated.data.preview.projects[0].action, "reuse");
+    assert.equal(repeated.data.preview.secrets[0].action, "skip");
+  });
+
+  test("rejects legacy, wrong-password, and tampered exports", async () => {
+    const password = "portable validation password";
+    const source = await registerUser("import-validation-source@example.com", password);
+    const project = await createProject(source.cookie, "validation-api");
+    await createSecret(source.cookie, project.id, password, { value: "validated-secret" });
+    const exported = await request("/export", {
+      method: "POST", cookie: source.cookie, body: { password }
+    });
+    const target = await registerUser("import-validation-target@example.com", password);
+
+    const legacy = await request("/import", {
+      method: "POST", cookie: target.cookie,
+      body: { password, export: { ...exported.data.export, schema: "developer-secret-vault.export.v1" } }
+    });
+    assert.equal(legacy.response.status, 400);
+
+    const wrongPasswordTarget = await registerUser(
+      "import-validation-wrong-password@example.com", "different current password"
+    );
+    const wrongPassword = await request("/import", {
+      method: "POST", cookie: wrongPasswordTarget.cookie,
+      body: {
+        password: "different current password",
+        exportPassword: "not the backup password",
+        export: exported.data.export
+      }
+    });
+    assert.equal(wrongPassword.response.status, 400);
+    assert.match(wrongPassword.data.error, /different master password/);
+
+    const differentPasswordImport = await request("/import", {
+      method: "POST", cookie: wrongPasswordTarget.cookie,
+      body: {
+        password: "different current password",
+        exportPassword: password,
+        export: exported.data.export,
+        confirm: true
+      }
+    });
+    assert.equal(differentPasswordImport.response.status, 200);
+    assert.equal(differentPasswordImport.data.summary.secretsImported, 1);
+
+    const tampered = structuredClone(exported.data.export);
+    tampered.secrets[0].encrypted_value = tampered.secrets[0].encrypted_value.replace(/.$/, "x");
+    const rejected = await request("/import", {
+      method: "POST", cookie: target.cookie, body: { password, export: tampered }
+    });
+    assert.equal(rejected.response.status, 400);
+    assert.equal((await request("/secrets", { cookie: target.cookie })).data.secrets.length, 0);
   });
 });
 

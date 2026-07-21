@@ -251,6 +251,61 @@ textarea:focus {
   padding-top: 16px;
 }
 
+.field-help {
+  color: #667785;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.restore-preview {
+  display: grid;
+  gap: 14px;
+  border: 1px solid #b8d8d3;
+  border-radius: 8px;
+  background: #f0fdfa;
+  padding: 14px;
+}
+
+.restore-preview h4 {
+  margin: 0;
+}
+
+.restore-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.restore-summary span {
+  border: 1px solid #d4e7e3;
+  border-radius: 7px;
+  background: #ffffff;
+  padding: 9px;
+  color: #52616d;
+  font-size: 0.86rem;
+}
+
+.restore-summary strong {
+  display: block;
+  color: #0f766e;
+  font-size: 1.1rem;
+}
+
+.restore-preview summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.restore-items {
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 10px 0 0;
+  padding-left: 20px;
+  color: #52616d;
+  font-size: 0.86rem;
+}
+
 .qr-code {
   width: 160px;
   max-width: 100%;

@@ -17,6 +17,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
   X
 } from "lucide-react";
 import "./styles.css";
@@ -335,6 +336,7 @@ function VaultScreen({ user, onLogout }) {
         <Modal title="Account security" onClose={() => setShowSecurity(false)}>
           <MfaPanel initialEnabled={user.mfaEnabled} />
           <ExportPanel />
+          <ImportPanel onImported={refresh} />
         </Modal>
       )}
     </main>
@@ -552,6 +554,142 @@ function ExportPanel() {
           <Download size={17} /> {exporting ? "Exporting..." : "Download export"}
         </button>
       </form>
+      {notice && <p className="notice compact-notice">{notice}</p>}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+function ImportPanel({ onImported }) {
+  const [file, setFile] = useState(null);
+  const [password, setPassword] = useState("");
+  const [exportPassword, setExportPassword] = useState("");
+  const [vaultExport, setVaultExport] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  function resetPreview() {
+    setPreview(null);
+    setVaultExport(null);
+    setNotice("");
+  }
+
+  async function previewRestore(event) {
+    event.preventDefault();
+    setImporting(true);
+    setNotice("");
+    setError("");
+
+    try {
+      const vaultExport = JSON.parse(await file.text());
+      const data = await api("/import", {
+        method: "POST",
+        body: { password, exportPassword, export: vaultExport }
+      });
+      setVaultExport(vaultExport);
+      setPreview(data.preview);
+    } catch (err) {
+      setError(err instanceof SyntaxError ? "Choose a valid JSON export file" : err.message);
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function confirmRestore() {
+    setImporting(true);
+    setNotice("");
+    setError("");
+    try {
+      const data = await api("/import", {
+        method: "POST",
+        body: { password, exportPassword, export: vaultExport, confirm: true }
+      });
+      const summary = data.summary;
+      setNotice(
+        `Imported ${summary.secretsImported} secrets and ${summary.versionsImported} versions. ` +
+        `${summary.secretsSkipped} existing secrets skipped.`
+      );
+      setPassword("");
+      setExportPassword("");
+      setFile(null);
+      setVaultExport(null);
+      setPreview(null);
+      setFileInputKey((key) => key + 1);
+      onImported();
+    } catch (err) {
+      setError(err instanceof SyntaxError ? "Choose a valid JSON export file" : err.message);
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  return (
+    <section className="security-panel security-section">
+      <div>
+        <h3>Restore from encrypted export</h3>
+        <p className="muted">Preview and merge a v2 export into this account. Existing secrets will never be overwritten.</p>
+      </div>
+      <form className="stack" onSubmit={previewRestore}>
+        <label>
+          Export file
+          <span className="field-help">Choose the JSON file downloaded from Encrypted export.</span>
+          <input
+            key={fileInputKey}
+            type="file"
+            accept="application/json,.json"
+            onChange={(event) => {
+              setFile(event.target.files[0] || null);
+              resetPreview();
+            }}
+            required
+          />
+        </label>
+        <label>
+          Password for this account
+          <span className="field-help">This verifies the account that will receive the restored secrets.</span>
+          <input type="password" value={password} onChange={(event) => { setPassword(event.target.value); resetPreview(); }} required />
+        </label>
+        <label>
+          Password used when backup was created
+          <span className="field-help">This unlocks the encrypted export. It may be the same password as above.</span>
+          <input type="password" value={exportPassword} onChange={(event) => { setExportPassword(event.target.value); resetPreview(); }} required />
+        </label>
+        <button className="secondary full" type="submit" disabled={importing || !file}>
+          <Upload size={17} /> {importing && !preview ? "Checking export..." : "Preview restore"}
+        </button>
+      </form>
+      {preview && (
+        <div className="restore-preview">
+          <h4>Restore preview</h4>
+          <div className="restore-summary">
+            <span><strong>{preview.summary.projectsCreated}</strong> projects to create</span>
+            <span><strong>{preview.summary.projectsReused}</strong> projects to reuse</span>
+            <span><strong>{preview.summary.secretsImported}</strong> secrets to import</span>
+            <span><strong>{preview.summary.secretsSkipped}</strong> secrets to skip</span>
+            <span><strong>{preview.summary.versionsImported}</strong> versions to restore</span>
+          </div>
+          <details>
+            <summary>Review projects and secrets</summary>
+            <ul className="restore-items">
+              {preview.projects.map((project) => (
+                <li key={`project-${project.name}`}>Project: {project.name} — {project.action}</li>
+              ))}
+              {preview.secrets.map((secret) => (
+                <li key={`secret-${secret.project}-${secret.name}-${secret.environment}`}>
+                  {secret.project} / {secret.name} ({secret.environment}) — {secret.action}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <p className="muted">Confirming will change this vault. Secrets marked “skip” will remain unchanged.</p>
+          <button className="primary full" type="button" onClick={confirmRestore} disabled={importing}>
+            <Upload size={17} /> {importing ? "Restoring..." : "Confirm and restore"}
+          </button>
+        </div>
+      )}
       {notice && <p className="notice compact-notice">{notice}</p>}
       {error && <p className="error">{error}</p>}
     </section>

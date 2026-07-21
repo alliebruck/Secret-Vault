@@ -18,7 +18,7 @@ This project is not production secrets infrastructure. The goal is to demonstrat
 - Browser session tokens
 - CLI bearer tokens
 - Audit logs
-- Encrypted vault exports
+- Portable encrypted vault exports
 - Local SQLite database
 
 ## Trust Boundaries
@@ -115,6 +115,7 @@ Controls:
 - Reveal/copy/edit/restore require master-password re-entry.
 - Version history allows restoring previous encrypted versions.
 - Vault export requires master-password re-entry and does not decrypt secret values into the export file.
+- Import authenticates the destination user, decrypts backup values with the backup password, and re-encrypts them under the destination vault key.
 
 Current gaps:
 
@@ -165,7 +166,7 @@ Current gaps:
 - TOTP shared secrets are not separately encrypted
 - MFA recovery code hashes are not separately encrypted
 - CLI session token rotation is not implemented
-- Import/restore from encrypted export files is not implemented
+- Export files include a password-wrapped vault key and can be attacked offline if an attacker obtains the file; strong backup passwords remain essential.
 - Automated tests cover core backend security paths, but broader frontend and CLI coverage is still limited
 
 ## Future Hardening
@@ -178,4 +179,3 @@ Current gaps:
 - Encrypt more metadata where practical
 - Add automated tests for authorization boundaries
 - Add suspicious activity alerts
-- Add import and recovery workflow for encrypted export files

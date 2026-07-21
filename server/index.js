@@ -400,6 +400,12 @@ app.post("/api/export", requireAuth, async (req, res) => {
     ORDER BY id
   `).all(req.user.id);
 
+  const keyEnvelope = db.prepare(`
+    SELECT vault_key_salt AS salt, encrypted_vault_key AS encryptedVaultKey
+    FROM users
+    WHERE id = ?
+  `).get(req.user.id);
+
   logAudit(req.user.id, "exported", "vault", null, {
     projects: projects.length,
     secrets: secrets.length,
@@ -408,15 +414,223 @@ app.post("/api/export", requireAuth, async (req, res) => {
 
   res.json({
     export: {
-      schema: "developer-secret-vault.export.v1",
+      schema: "developer-secret-vault.export.v2",
       exportedAt: new Date().toISOString(),
       user: { email: req.user.email },
+      keyEnvelope,
       projects,
       secrets,
       secretVersions,
       auditLogs
     }
   });
+});
+
+function requireImportArray(value, field, maximum) {
+  if (!Array.isArray(value) || value.length > maximum) {
+    throw new Error(`${field} must be an array with at most ${maximum} entries`);
+  }
+  return value;
+}
+
+function importText(value, field, maximum, { required = false } = {}) {
+  if (typeof value !== "string" || value.length > maximum || (required && !value.trim())) {
+    throw new Error(`${field} is invalid`);
+  }
+  return value.trim();
+}
+
+app.post("/api/import", requireAuth, async (req, res) => {
+  let vaultKey;
+  try {
+    vaultKey = await verifyPasswordAndGetVaultKey(req.user.id, req.body.password || "");
+  } catch {
+    return res.status(401).json({ error: "Password check failed" });
+  }
+
+  try {
+    const payload = req.body.export;
+    if (!payload || payload.schema !== "developer-secret-vault.export.v2") {
+      return res.status(400).json({
+        error: "Unsupported export. Create a new v2 export before importing."
+      });
+    }
+    if (!payload.keyEnvelope?.salt || !payload.keyEnvelope?.encryptedVaultKey) {
+      return res.status(400).json({ error: "Export key envelope is missing" });
+    }
+
+    let sourceVaultKey;
+    try {
+      sourceVaultKey = unwrapVaultKey(
+        req.body.exportPassword || req.body.password || "",
+        payload.keyEnvelope.salt,
+        payload.keyEnvelope.encryptedVaultKey
+      );
+    } catch {
+      return res.status(400).json({
+        error: "This export was created with a different master password"
+      });
+    }
+
+    const projects = requireImportArray(payload.projects, "projects", 1000);
+    const secrets = requireImportArray(payload.secrets, "secrets", 5000);
+    const versions = requireImportArray(payload.secretVersions, "secretVersions", 25000);
+    const sourceProjects = new Map();
+    const decodedSecrets = [];
+    const decodedVersions = [];
+
+    for (const project of projects) {
+      const name = importText(project.name, "project name", 120, { required: true });
+      if (sourceProjects.has(project.id)) throw new Error("Export contains duplicate project ids");
+      sourceProjects.set(project.id, {
+        name,
+        description: importText(project.description || "", "project description", 2000)
+      });
+    }
+
+    const sourceSecrets = new Set();
+    for (const secret of secrets) {
+      const project = sourceProjects.get(secret.project_id);
+      if (!project || sourceSecrets.has(secret.id)) throw new Error("Export contains invalid secret references");
+      sourceSecrets.add(secret.id);
+      const value = decryptJson(secret.encrypted_value, sourceVaultKey);
+      if (typeof value !== "string") throw new Error("Export contains an invalid encrypted secret");
+      decodedSecrets.push({
+        sourceId: secret.id,
+        projectName: project.name,
+        name: importText(secret.name, "secret name", 160, { required: true }),
+        environment: importText(secret.environment, "secret environment", 80, { required: true }),
+        value,
+        notes: importText(secret.notes || "", "secret notes", 4000),
+        expiresAt: secret.expires_at == null ? null : importText(secret.expires_at, "secret expiry", 80)
+      });
+    }
+
+    for (const version of versions) {
+      if (!sourceSecrets.has(version.secret_id)) throw new Error("Export contains invalid version references");
+      const value = decryptJson(version.encrypted_value, sourceVaultKey);
+      if (typeof value !== "string") throw new Error("Export contains an invalid encrypted version");
+      decodedVersions.push({
+        sourceSecretId: version.secret_id,
+        versionNumber: Number(version.version_number),
+        name: importText(version.name, "version name", 160, { required: true }),
+        environment: importText(version.environment, "version environment", 80, { required: true }),
+        value,
+        notes: importText(version.notes || "", "version notes", 4000),
+        expiresAt: version.expires_at == null ? null : importText(version.expires_at, "version expiry", 80),
+        reason: importText(version.reason || "Imported version", "version reason", 1000)
+      });
+      if (!Number.isInteger(Number(version.version_number)) || Number(version.version_number) < 1) {
+        throw new Error("Export contains an invalid version number");
+      }
+    }
+
+    if (req.body.confirm !== true) {
+      const preview = {
+        projects: [],
+        secrets: [],
+        summary: {
+          projectsCreated: 0,
+          projectsReused: 0,
+          secretsImported: 0,
+          secretsSkipped: 0,
+          versionsImported: 0
+        }
+      };
+      const targetProjects = new Map();
+      const importableSecretIds = new Set();
+
+      for (const project of sourceProjects.values()) {
+        const target = db.prepare("SELECT id FROM projects WHERE user_id = ? AND name = ?")
+          .get(req.user.id, project.name);
+        targetProjects.set(project.name, target?.id || null);
+        const action = target ? "reuse" : "create";
+        preview.projects.push({ name: project.name, action });
+        preview.summary[target ? "projectsReused" : "projectsCreated"] += 1;
+      }
+
+      for (const secret of decodedSecrets) {
+        const projectId = targetProjects.get(secret.projectName);
+        const existing = projectId
+          ? db.prepare("SELECT id FROM secrets WHERE project_id = ? AND name = ? AND environment = ?")
+              .get(projectId, secret.name, secret.environment)
+          : null;
+        const action = existing ? "skip" : "import";
+        preview.secrets.push({
+          project: secret.projectName,
+          name: secret.name,
+          environment: secret.environment,
+          action
+        });
+        preview.summary[existing ? "secretsSkipped" : "secretsImported"] += 1;
+        if (!existing) importableSecretIds.add(secret.sourceId);
+      }
+
+      preview.summary.versionsImported = decodedVersions.filter(
+        (version) => importableSecretIds.has(version.sourceSecretId)
+      ).length;
+      return res.json({ preview });
+    }
+
+    const summary = { projectsCreated: 0, projectsReused: 0, secretsImported: 0, secretsSkipped: 0, versionsImported: 0 };
+    const projectIds = new Map();
+    const importedSecretIds = new Map();
+    db.exec("BEGIN");
+    try {
+      for (const project of sourceProjects.values()) {
+        let target = db.prepare("SELECT id FROM projects WHERE user_id = ? AND name = ?").get(req.user.id, project.name);
+        if (target) {
+          summary.projectsReused += 1;
+        } else {
+          const inserted = db.prepare("INSERT INTO projects (user_id, name, description) VALUES (?, ?, ?)")
+            .run(req.user.id, project.name, project.description);
+          target = { id: Number(inserted.lastInsertRowid) };
+          summary.projectsCreated += 1;
+        }
+        projectIds.set(project.name, target.id);
+      }
+
+      for (const secret of decodedSecrets) {
+        const projectId = projectIds.get(secret.projectName);
+        const existing = db.prepare(`
+          SELECT id FROM secrets WHERE project_id = ? AND name = ? AND environment = ?
+        `).get(projectId, secret.name, secret.environment);
+        if (existing) {
+          summary.secretsSkipped += 1;
+          continue;
+        }
+        const inserted = db.prepare(`
+          INSERT INTO secrets (user_id, project_id, name, environment, encrypted_value, notes, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(req.user.id, projectId, secret.name, secret.environment,
+          encryptJson(secret.value, vaultKey), secret.notes, secret.expiresAt);
+        importedSecretIds.set(secret.sourceId, Number(inserted.lastInsertRowid));
+        summary.secretsImported += 1;
+      }
+
+      for (const version of decodedVersions) {
+        const secretId = importedSecretIds.get(version.sourceSecretId);
+        if (!secretId) continue;
+        db.prepare(`
+          INSERT INTO secret_versions (
+            secret_id, user_id, version_number, name, environment,
+            encrypted_value, notes, expires_at, reason
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(secretId, req.user.id, version.versionNumber, version.name, version.environment,
+          encryptJson(version.value, vaultKey), version.notes, version.expiresAt, version.reason);
+        summary.versionsImported += 1;
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    logAudit(req.user.id, "imported", "vault", null, summary);
+    res.json({ ok: true, summary });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Invalid export file" });
+  }
 });
 
 app.get("/api/projects", requireAuth, (req, res) => {
