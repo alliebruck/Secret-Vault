@@ -227,6 +227,10 @@ describe("security checks", () => {
       request("/projects"),
       request("/secrets"),
       request("/audit-logs"),
+      request("/mfa/recovery-codes/regenerate", {
+        method: "POST",
+        body: { password: "anything", token: "000000" }
+      }),
       request("/secrets/1/reveal", { method: "POST", body: { password: "anything" } })
     ];
 
@@ -688,6 +692,93 @@ describe("TOTP MFA", () => {
       body: { email: "recovery@example.com", password, token: recoveryCode }
     });
     assert.equal(reused.response.status, 401);
+  });
+
+  test("regenerating recovery codes invalidates old codes and audits the change", async () => {
+    const password = "recovery regeneration password";
+    const user = await registerUser("mfa-regenerate@example.com", password);
+    const beforeMfa = await request("/mfa/recovery-codes/regenerate", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { password, token: "000000" }
+    });
+    assert.equal(beforeMfa.response.status, 400);
+    assert.equal(beforeMfa.data.error, "Enable MFA before generating recovery codes");
+
+    const setup = await request("/mfa/setup", {
+      method: "POST",
+      cookie: user.cookie
+    });
+    const verified = await request("/mfa/verify", {
+      method: "POST",
+      cookie: user.cookie,
+      body: { token: await generate({ secret: setup.data.secret }) }
+    });
+    assert.equal(verified.response.status, 200);
+    const oldRecoveryCode = verified.data.recoveryCodes[0];
+
+    const rejected = await request("/mfa/recovery-codes/regenerate", {
+      method: "POST",
+      cookie: user.cookie,
+      body: {
+        password: "wrong password",
+        token: await generate({ secret: setup.data.secret })
+      }
+    });
+    assert.equal(rejected.response.status, 401);
+    assert.equal(rejected.data.error, "Password or authenticator code check failed");
+
+    const regenerated = await request("/mfa/recovery-codes/regenerate", {
+      method: "POST",
+      cookie: user.cookie,
+      body: {
+        password,
+        token: await generate({ secret: setup.data.secret })
+      }
+    });
+    assert.equal(regenerated.response.status, 200);
+    assert.equal(regenerated.data.recoveryCodes.length, 10);
+    assert.notEqual(regenerated.data.recoveryCodes[0], oldRecoveryCode);
+
+    const oldCodeLogin = await request("/auth/mfa", {
+      method: "POST",
+      body: {
+        email: user.email,
+        password,
+        token: oldRecoveryCode
+      }
+    });
+    assert.equal(oldCodeLogin.response.status, 401);
+
+    const newRecoveryCode = regenerated.data.recoveryCodes[0];
+    const newCodeLogin = await request("/auth/mfa", {
+      method: "POST",
+      body: {
+        email: user.email,
+        password,
+        token: newRecoveryCode
+      }
+    });
+    assert.equal(newCodeLogin.response.status, 200);
+
+    const reusedNewCode = await request("/auth/mfa", {
+      method: "POST",
+      body: {
+        email: user.email,
+        password,
+        token: newRecoveryCode
+      }
+    });
+    assert.equal(reusedNewCode.response.status, 401);
+
+    const status = await request("/mfa/status", { cookie: user.cookie });
+    assert.equal(status.data.recoveryCodesRemaining, 9);
+    const userId = db.prepare("SELECT id FROM users WHERE email = ?").get(user.email).id;
+    const audit = db.prepare(`
+      SELECT metadata FROM audit_logs
+      WHERE user_id = ? AND action = 'mfa_recovery_codes_regenerated'
+    `).get(userId);
+    assert.equal(JSON.parse(audit.metadata).count, 10);
   });
 
   test("MFA can be disabled with password and current code", async () => {

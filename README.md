@@ -34,13 +34,13 @@ The project demonstrates secure authentication, authorization, encryption, key m
 ## Key Features
 
 - **Envelope encryption:** every user receives a randomly generated vault key wrapped using a password-derived encryption key.
-- **Strong authentication:** Argon2id password hashing with optional TOTP multi-factor authentication.
+- **Strong authentication:** Argon2id password hashing with optional TOTP multi-factor authentication and regenerable one-time recovery codes.
 - **Protected secret lifecycle:** master-password verification for reveal, edit, restore, export, and import operations.
 - **Encrypted version history:** previous secret values remain encrypted and can be restored safely.
 - **Portable encrypted backups:** export and restore secrets without storing plaintext values.
 - **Developer CLI:** securely retrieve or inject secrets into local processes as environment variables.
 - **Audit logging:** sensitive operations are recorded in a user-scoped audit log.
-- **Automated testing:** backend tests verify encryption, authorization, MFA, backup recovery, and tamper detection.
+- **Automated testing:** 15 backend tests verify encryption, authorization, MFA recovery, backup recovery, sessions, and tamper detection.
 
 ---
 
@@ -179,6 +179,7 @@ npm run vaultx -- run --project billing-api --env dev -- npm start
 - Secret values and version history are encrypted using AES-256-GCM before database storage.
 - Sensitive operations require master-password re-authentication.
 - Optional TOTP MFA protects login.
+- Regenerating recovery codes requires the account password and a current authenticator code, immediately invalidates old codes, and displays replacements only once.
 - Browser sessions use HTTP-only cookies.
 - CLI authentication uses hashed bearer tokens.
 - Sensitive actions are recorded in an audit log.
@@ -189,7 +190,6 @@ For assumptions, attack surfaces, and future hardening work, see the [Threat Mod
 
 ## Roadmap
 
-- Regenerate MFA recovery codes
 - Expand frontend and CLI test coverage
 - Modularize frontend and API routes
 - Add CI/CD pipeline

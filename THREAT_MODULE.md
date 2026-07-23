@@ -150,6 +150,7 @@ Current gaps:
 - Bearer-token CLI sessions
 - Optional TOTP MFA for login
 - Hashed one-time MFA recovery codes
+- Password-and-authenticator-protected recovery-code regeneration that invalidates all previously issued codes
 - Master-password re-entry for sensitive operations
 - Audit logging for reveal, copy, create, edit, delete, version reveal, restore, and export actions
 - Login rate limiting

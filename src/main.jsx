@@ -334,9 +334,7 @@ function VaultScreen({ user, onLogout }) {
 
       {showSecurity && (
         <Modal title="Account security" onClose={() => setShowSecurity(false)}>
-          <MfaPanel initialEnabled={user.mfaEnabled} />
-          <ExportPanel />
-          <ImportPanel onImported={refresh} />
+          <AccountSecurity initialMfaEnabled={user.mfaEnabled} onImported={refresh} />
         </Modal>
       )}
     </main>
@@ -386,6 +384,65 @@ function Modal({ title, children, onClose }) {
   );
 }
 
+function AccountSecurity({ initialMfaEnabled, onImported }) {
+  const [activeTab, setActiveTab] = useState("mfa");
+  const tabs = [
+    { id: "mfa", label: "MFA", icon: ShieldCheck },
+    { id: "backup", label: "Backup", icon: Download },
+    { id: "restore", label: "Restore", icon: Upload }
+  ];
+
+  return (
+    <div className="account-security">
+      <div className="security-tabs" role="tablist" aria-label="Account security settings">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              id={`security-tab-${tab.id}`}
+              className={activeTab === tab.id ? "active" : ""}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              aria-controls={`security-panel-${tab.id}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <Icon size={16} />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        id="security-panel-mfa"
+        role="tabpanel"
+        aria-labelledby="security-tab-mfa"
+        hidden={activeTab !== "mfa"}
+      >
+        <MfaPanel initialEnabled={initialMfaEnabled} />
+      </div>
+      <div
+        id="security-panel-backup"
+        role="tabpanel"
+        aria-labelledby="security-tab-backup"
+        hidden={activeTab !== "backup"}
+      >
+        <ExportPanel />
+      </div>
+      <div
+        id="security-panel-restore"
+        role="tabpanel"
+        aria-labelledby="security-tab-restore"
+        hidden={activeTab !== "restore"}
+      >
+        <ImportPanel onImported={onImported} />
+      </div>
+    </div>
+  );
+}
+
 function MfaPanel({ initialEnabled }) {
   const [enabled, setEnabled] = useState(Boolean(initialEnabled));
   const [setup, setSetup] = useState(null);
@@ -393,6 +450,9 @@ function MfaPanel({ initialEnabled }) {
   const [recoveryCodesRemaining, setRecoveryCodesRemaining] = useState(0);
   const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryToken, setRecoveryToken] = useState("");
+  const [regenerating, setRegenerating] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -450,8 +510,31 @@ function MfaPanel({ initialEnabled }) {
     }
   }
 
+  async function regenerateRecoveryCodes(event) {
+    event.preventDefault();
+    setRegenerating(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await api("/mfa/recovery-codes/regenerate", {
+        method: "POST",
+        body: { password: recoveryPassword, token: recoveryToken }
+      });
+      setRecoveryCodes(data.recoveryCodes || []);
+      setRecoveryCodesRemaining(data.recoveryCodes?.length || 0);
+      setRecoveryPassword("");
+      setRecoveryToken("");
+      setNotice("New recovery codes generated. Previous codes no longer work.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
   return (
     <section className="security-panel">
+      <h3>Authenticator MFA</h3>
       <p className="muted">{enabled ? "Authenticator MFA is enabled." : "Authenticator MFA is optional."}</p>
 
       {!enabled && !setup && (
@@ -474,7 +557,7 @@ function MfaPanel({ initialEnabled }) {
 
       {enabled && recoveryCodes.length > 0 && (
         <div className="recovery-codes">
-          <p className="muted">Save these one-time recovery codes now. They will not be shown again.</p>
+          <p className="muted">Save these one-time recovery codes now. They will not be shown again after you close them.</p>
           <div className="recovery-code-grid">
             {recoveryCodes.map((code) => <code key={code}>{code}</code>)}
           </div>
@@ -484,8 +567,42 @@ function MfaPanel({ initialEnabled }) {
         </div>
       )}
 
+      {enabled && recoveryCodes.length === 0 && (
+        <form className="stack security-subsection" onSubmit={regenerateRecoveryCodes}>
+          <div>
+            <h4>Generate new recovery codes</h4>
+            <p className="muted">This immediately invalidates every previous recovery code.</p>
+          </div>
+          <label>
+            Password for this account
+            <input
+              type="password"
+              value={recoveryPassword}
+              onChange={(event) => setRecoveryPassword(event.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Current authenticator code
+            <input
+              inputMode="numeric"
+              value={recoveryToken}
+              onChange={(event) => setRecoveryToken(event.target.value)}
+              required
+            />
+          </label>
+          <button className="secondary full" type="submit" disabled={regenerating}>
+            <RefreshCcw size={17} /> {regenerating ? "Generating..." : "Generate new recovery codes"}
+          </button>
+        </form>
+      )}
+
       {enabled && (
-        <form className="stack" onSubmit={disable}>
+        <form className="stack security-subsection" onSubmit={disable}>
+          <div>
+            <h4>Disable MFA</h4>
+            <p className="muted">This removes the authenticator and all recovery codes from the account.</p>
+          </div>
           {recoveryCodes.length === 0 && <p className="muted">{recoveryCodesRemaining} recovery codes remaining.</p>}
           <label>
             Master password

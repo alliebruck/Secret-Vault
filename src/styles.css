@@ -241,6 +241,52 @@ textarea:focus {
   margin-top: 16px;
 }
 
+.account-security {
+  min-width: 0;
+}
+
+.security-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  border-radius: 8px;
+  background: #edf2f7;
+  padding: 4px;
+}
+
+.security-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #52616d;
+  font-weight: 800;
+}
+
+.security-tabs button:hover {
+  color: #20303d;
+}
+
+.security-tabs button:focus-visible {
+  outline: 3px solid rgba(15, 118, 110, 0.22);
+  outline-offset: 1px;
+}
+
+.security-tabs button.active {
+  background: #ffffff;
+  color: #0f766e;
+  box-shadow: 0 1px 6px rgba(12, 22, 32, 0.12);
+}
+
+.account-security .security-section {
+  border-top: 0;
+  padding-top: 0;
+}
+
 .security-panel h3 {
   margin: 0 0 4px;
   font-size: 1rem;
@@ -249,6 +295,16 @@ textarea:focus {
 .security-section {
   border-top: 1px solid #edf2f7;
   padding-top: 16px;
+}
+
+.security-subsection {
+  border-top: 1px solid #edf2f7;
+  padding-top: 14px;
+}
+
+.security-subsection h4 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
 }
 
 .field-help {

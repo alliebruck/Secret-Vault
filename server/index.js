@@ -358,6 +358,33 @@ app.post("/api/mfa/disable", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+app.post("/api/mfa/recovery-codes/regenerate", requireAuth, async (req, res) => {
+  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id);
+  if (!user.totp_enabled) {
+    return res.status(400).json({ error: "Enable MFA before generating recovery codes" });
+  }
+
+  const passwordOk = await argon2.verify(user.password_hash, req.body.password || "");
+  if (!passwordOk || !(await verifyTotp(user.totp_secret, req.body.token))) {
+    return res.status(401).json({ error: "Password or authenticator code check failed" });
+  }
+
+  db.prepare("BEGIN").run();
+  let recoveryCodes;
+  try {
+    recoveryCodes = createRecoveryCodes(req.user.id);
+    db.prepare("COMMIT").run();
+  } catch (error) {
+    db.prepare("ROLLBACK").run();
+    throw error;
+  }
+
+  logAudit(req.user.id, "mfa_recovery_codes_regenerated", "user", req.user.id, {
+    count: recoveryCodes.length
+  });
+  res.json({ recoveryCodes });
+});
+
 app.post("/api/export", requireAuth, async (req, res) => {
   try {
     await verifyPasswordAndGetVaultKey(req.user.id, req.body.password || "");
