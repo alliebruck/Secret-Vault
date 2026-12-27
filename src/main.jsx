@@ -20,53 +20,10 @@ import {
   Upload,
   X
 } from "lucide-react";
+import { api } from "./api.js";
+import { AuthScreen } from "./components/AuthScreen.jsx";
 import "./styles.css";
-
-const API = "http://localhost:4000/api";
-const ROTATION_SOON_DAYS = 14;
-
-async function api(path, options = {}) {
-  const response = await fetch(`${API}${path}`, {
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    ...options,
-    body: options.body ? JSON.stringify(options.body) : undefined
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Request failed");
-  return data;
-}
-
-function generateSecret(length = 40) {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-+=!@#$%^&*";
-  const bytes = new Uint32Array(length);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => chars[byte % chars.length]).join("");
-}
-
-function parseRotationDate(value) {
-  if (!value) return null;
-  return new Date(`${value}T00:00:00`);
-}
-
-function getRotationStatus(secret) {
-  const rotationDate = parseRotationDate(secret.expires_at);
-  if (!rotationDate) {
-    return { key: "no-expiry", label: "no expiry", daysUntil: null };
-  }
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const daysUntil = Math.ceil((rotationDate - today) / 86400000);
-
-  if (daysUntil < 0) {
-    return { key: "overdue", label: "rotation due", daysUntil };
-  }
-  if (daysUntil <= ROTATION_SOON_DAYS) {
-    return { key: "due-soon", label: daysUntil === 0 ? "due today" : `due in ${daysUntil}d`, daysUntil };
-  }
-  return { key: "scheduled", label: secret.expires_at, daysUntil };
-}
+import { generateSecret, getRotationStatus } from "./vault-utils.js";
 
 function App() {
   const [user, setUser] = useState(null);
@@ -82,85 +39,6 @@ function App() {
   if (loading) return <main className="center-screen">Loading vault...</main>;
   if (!user) return <AuthScreen onAuthed={setUser} />;
   return <VaultScreen user={user} onLogout={() => setUser(null)} />;
-}
-
-function AuthScreen({ onAuthed }) {
-  const [mode, setMode] = useState("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mfaRequired, setMfaRequired] = useState(false);
-  const [mfaToken, setMfaToken] = useState("");
-  const [error, setError] = useState("");
-
-  async function submit(event) {
-    event.preventDefault();
-    setError("");
-    try {
-      const data = mfaRequired
-        ? await api("/auth/mfa", { method: "POST", body: { email, password, token: mfaToken } })
-        : await api(`/auth/${mode}`, { method: "POST", body: { email, password } });
-      if (data.mfaRequired) {
-        setMfaRequired(true);
-        return;
-      }
-      onAuthed(data.user);
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  return (
-    <main className="auth-shell">
-      <section className="auth-panel">
-        <div className="brand-row">
-          <span className="brand-mark"><ShieldCheck size={24} /></span>
-          <div>
-            <h1>Developer Secret Vault</h1>
-            <p>Encrypted project secrets with audit visibility.</p>
-          </div>
-        </div>
-
-        <div className="segmented">
-          <button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setMfaRequired(false); }}>Login</button>
-          <button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMfaRequired(false); }}>Register</button>
-        </div>
-
-        <form onSubmit={submit} className="stack">
-          <label>
-            Email
-            <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
-          </label>
-          <label>
-            Master password
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              minLength={10}
-              required
-            />
-          </label>
-          {mfaRequired && (
-            <label>
-              Authenticator or recovery code
-              <input
-                inputMode="text"
-                autoComplete="one-time-code"
-                value={mfaToken}
-                onChange={(event) => setMfaToken(event.target.value)}
-                required
-              />
-            </label>
-          )}
-          {error && <p className="error">{error}</p>}
-          <button className="primary" type="submit">
-            <Lock size={18} />
-            {mfaRequired ? "Verify code" : mode === "login" ? "Unlock vault" : "Create vault"}
-          </button>
-        </form>
-      </section>
-    </main>
-  );
 }
 
 function VaultScreen({ user, onLogout }) {
