@@ -83,6 +83,48 @@ describe("AuthScreen", () => {
     expect(onAuthed).toHaveBeenCalledWith(authenticatedUser);
   });
 
+  test("allows a recovery code retry after an invalid MFA code", async () => {
+    const user = userEvent.setup();
+    const onAuthed = vi.fn();
+    const account = { id: 10, email: credentials.email };
+    api.mockResolvedValueOnce({ mfaRequired: true })
+      .mockRejectedValueOnce(new Error("Invalid code"))
+      .mockResolvedValueOnce({ user: account });
+    render(<AuthScreen onAuthed={onAuthed} />);
+    await enterCredentials(user);
+    await user.click(screen.getByRole("button", { name: "Unlock vault" }));
+    const input = await screen.findByLabelText("Authenticator or recovery code");
+    const verify = screen.getByRole("button", { name: "Verify code" });
+    await user.type(input, "000000");
+    await user.click(verify);
+    expect(await screen.findByText("Invalid code")).toBeVisible();
+    expect(onAuthed).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, "test-recovery");
+    await user.click(verify);
+    expect(api).toHaveBeenLastCalledWith("/auth/mfa", {
+      method: "POST", body: { ...credentials, token: "test-recovery" }
+    });
+    expect(screen.queryByText("Invalid code")).not.toBeInTheDocument();
+    expect(onAuthed).toHaveBeenCalledWith(account);
+  });
+
+  test("switching to registration clears the previous MFA challenge", async () => {
+    const user = userEvent.setup();
+    api.mockResolvedValue({ mfaRequired: true });
+    render(<AuthScreen onAuthed={vi.fn()} />);
+    await enterCredentials(user);
+    const label = "Authenticator or recovery code";
+    await user.click(screen.getByRole("button", { name: "Unlock vault" }));
+    await user.type(await screen.findByLabelText(label), "123456");
+    await user.click(screen.getByRole("button", { name: "Register" }));
+    expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Login" }));
+    await user.click(screen.getByRole("button", { name: "Unlock vault" }));
+    expect(await screen.findByLabelText(label)).toHaveValue("");
+  });
+
   test("shows API errors without authenticating", async () => {
     const user = userEvent.setup();
     const onAuthed = vi.fn();
