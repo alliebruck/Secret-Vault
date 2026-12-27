@@ -6,7 +6,7 @@ ENV NODE_ENV=development
 ENV NODE_OPTIONS=--experimental-sqlite
 
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 
 COPY . .
 

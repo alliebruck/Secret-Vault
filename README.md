@@ -1,5 +1,9 @@
 # Developer Secret Vault | Secure Secrets Management
 
+[![CI](https://github.com/alliebruck/Secret-Vault/actions/workflows/ci.yml/badge.svg)](https://github.com/alliebruck/Secret-Vault/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/alliebruck/Secret-Vault/actions/workflows/codeql.yml/badge.svg)](https://github.com/alliebruck/Secret-Vault/actions/workflows/codeql.yml)
+[![Container](https://github.com/alliebruck/Secret-Vault/actions/workflows/image.yml/badge.svg)](https://github.com/alliebruck/Secret-Vault/actions/workflows/image.yml)
+
 ![Authentication](https://img.shields.io/badge/Authentication-Argon2id-success)
 ![Encryption](https://img.shields.io/badge/Encryption-AES--256--GCM-blueviolet)
 ![MFA](https://img.shields.io/badge/MFA-TOTP-orange)
@@ -40,7 +44,7 @@ The project demonstrates secure authentication, authorization, encryption, key m
 - **Portable encrypted backups:** export and restore secrets without storing plaintext values.
 - **Developer CLI:** securely retrieve or inject secrets into local processes as environment variables.
 - **Audit logging:** sensitive operations are recorded in a user-scoped audit log.
-- **Automated testing:** 15 backend tests verify encryption, authorization, MFA recovery, backup recovery, sessions, and tamper detection.
+- **Automated testing** covers 15 backend tests, six frontend helper tests and four authentication UI tests.
 
 ---
 
@@ -79,7 +83,7 @@ Key contributions include:
 | MFA | TOTP (`otplib`) |
 | CLI | Node.js |
 | Containerization | Docker Compose |
-| Testing | Jest |
+| Testing | Node.js test runner, Vitest, React Testing Library |
 
 ---
 
@@ -188,11 +192,20 @@ For assumptions, attack surfaces, and future hardening work, see the [Threat Mod
 
 ---
 
+## Automated checks
+
+Pull requests and pushes to `main` trigger three GitHub Actions workflows.
+
+- **CI** installs locked dependencies with Node 24, runs both test suites and builds the frontend.
+- **CodeQL** analyzes JavaScript and reports results in GitHub Code Scanning.
+- **Container** builds the development image locally on the runner. Trivy fails the check for high or critical vulnerabilities with a known fix. The image is never published.
+
+CodeQL and Container also run on Mondays. Dependabot checks npm packages, GitHub Actions and the Docker base image weekly.
+
 ## Roadmap
 
 - Expand frontend and CLI test coverage
 - Modularize frontend and API routes
-- Add CI/CD pipeline
 - Add PostgreSQL support
 - Add team workspaces and RBAC
 - Add CLI token rotation

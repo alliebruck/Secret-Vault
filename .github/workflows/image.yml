@@ -1,0 +1,28 @@
+name: Container
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '37 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: docker build --pull --tag vault:ci .
+      - uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: vault:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'

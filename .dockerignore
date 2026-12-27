@@ -2,5 +2,8 @@ node_modules
 dist
 data
 .git
+.tmp
+.github
+.env.*
 .env
 npm-debug.log
