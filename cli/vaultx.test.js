@@ -39,6 +39,11 @@ async function setupCli(t) {
   });
 }
 
+test("vaultx rotate asks for login when no token is saved", async (t) => {
+  const run = await setupCli(t);
+  await assert.rejects(run("rotate"), { code: 1, stderr: /Run vaultx login first/ });
+});
+
 test("vaultx list combines project and environment filters", async (t) => {
   const run = await setupCli(t);
   const { stdout } = await run("list", "--project", "web", "--env", "dev");

@@ -53,10 +53,13 @@ function sessionCookieOptions() {
   };
 }
 
-function requireAuth(req, res, next) {
+function getBearerToken(req) {
   const authHeader = req.get("authorization") || "";
-  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
-  const token = bearerToken || req.cookies.session;
+  return authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
+}
+
+function requireAuth(req, res, next) {
+  const token = getBearerToken(req) || req.cookies.session;
   if (!token) return res.status(401).json({ error: "Authentication required" });
 
   const user = getSessionUser(hashToken(token));
@@ -270,10 +273,22 @@ app.post("/api/auth/mfa", authLimiter, async (req, res) => {
   });
 });
 
+app.post("/api/auth/rotate", requireAuth, (req, res) => {
+  const current = getBearerToken(req);
+  if (!current) return res.status(401).json({ error: "CLI session required" });
+
+  const sessionToken = randomToken();
+  const result = db.prepare(`
+    UPDATE sessions SET token_hash = ?
+    WHERE user_id = ? AND token_hash = ? AND julianday(expires_at) > julianday('now')
+  `).run(hashToken(sessionToken), req.user.id, hashToken(current));
+  if (!result.changes) return res.status(401).json({ error: "Authentication required" });
+  logAudit(req.user.id, "cli_token_rotated", "user", req.user.id);
+  res.set("Cache-Control", "no-store").json({ sessionToken });
+});
+
 app.post("/api/auth/logout", requireAuth, (req, res) => {
-  const authHeader = req.get("authorization") || "";
-  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
-  const token = bearerToken || req.cookies.session;
+  const token = getBearerToken(req) || req.cookies.session;
   db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
   res.clearCookie("session", sessionCookieOptions());
   logAudit(req.user.id, "logged_out", "user", req.user.id);

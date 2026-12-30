@@ -97,10 +97,12 @@ Controls:
 - Browser sessions use HTTP-only cookies.
 - CLI commands that decrypt secret values still require the master password.
 - CLI does not store the master password.
+- `vaultx rotate` replaces the current bearer token and records the change in the audit log. The previous token stops working immediately. The original expiration and other sessions stay unchanged.
+- The rotation endpoint requires a bearer token. A browser cookie alone cannot authorize rotation.
 
 Current gaps:
 
-- CLI logout is implemented, but token rotation is not implemented yet.
+- Anyone holding a valid bearer token can rotate it without entering the master password again.
 - Session timeout controls are basic.
 - Local development uses HTTP, not HTTPS.
 
@@ -138,7 +140,7 @@ Controls:
 
 Current gaps:
 
-- Token rotation is not exposed through the CLI.
+- The CLI stores the token in a local file. Rotation cannot protect a replacement token if someone still has access to that file.
 
 ## Security Controls
 
@@ -166,13 +168,13 @@ Current gaps:
 - Metadata is not encrypted
 - TOTP shared secrets are not separately encrypted
 - MFA recovery code hashes are not separately encrypted
-- CLI session token rotation is not implemented
+- If the server rotates a token but the CLI cannot save the replacement, the user must log in again.
 - Export files include a password-wrapped vault key and can be attacked offline if an attacker obtains the file; strong backup passwords remain essential.
 - Automated tests cover core backend security paths, but broader frontend and CLI coverage is still limited
 
 ## Future Hardening
 
-- Add CLI token rotation
+- Let users review and revoke individual sessions from another signed-in device.
 - Add team workspaces and RBAC
 - Add secret access policies
 - Add PostgreSQL support

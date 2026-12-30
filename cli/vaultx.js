@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -17,6 +18,7 @@ vaultx - Developer Secret Vault CLI
 Usage:
   vaultx login [--api http://localhost:4000/api]
   vaultx logout
+  vaultx rotate
   vaultx whoami
   vaultx list [--project NAME] [--env dev]
   vaultx get SECRET_NAME --project NAME --env dev
@@ -94,11 +96,17 @@ async function readConfig() {
 
 async function writeConfig(config) {
   await mkdir(dirname(CONFIG_PATH), { recursive: true });
-  await writeFile(CONFIG_PATH, JSON.stringify(config, null, 2), { mode: 0o600 });
+  const temp = CONFIG_PATH + "." + randomUUID();
+  try {
+    await writeFile(temp, JSON.stringify(config, null, 2), { mode: 0o600, flag: "wx" });
+    await rename(temp, CONFIG_PATH);
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
-async function request(path, options = {}) {
-  const config = await readConfig();
+async function request(path, options = {}, config) {
+  config ??= await readConfig();
   const apiUrl = options.apiUrl || config.apiUrl || DEFAULT_API_URL;
   const headers = {
     "Content-Type": "application/json",
@@ -142,6 +150,21 @@ async function login(args) {
 
   await writeConfig({ apiUrl, sessionToken: data.sessionToken, email: data.user.email });
   console.log(`Logged in as ${data.user.email}`);
+}
+
+async function rotate() {
+  const config = await readConfig();
+  if (!config.sessionToken) throw new Error("Run vaultx login first.");
+  const { sessionToken } = await request("/auth/rotate", { method: "POST" }, config);
+  if (typeof sessionToken !== "string" || !sessionToken || sessionToken === config.sessionToken) {
+    throw new Error("No replacement token received. Run vaultx login again.");
+  }
+  try {
+    await writeConfig({ ...config, sessionToken });
+  } catch {
+    throw new Error("Token rotated but could not be saved. Run vaultx login again.");
+  }
+  console.log("CLI token rotated.");
 }
 
 async function logout() {
@@ -255,6 +278,7 @@ async function main() {
 
   if (command === "login") return login(args);
   if (command === "logout") return logout();
+  if (command === "rotate") return rotate();
   if (command === "whoami") return whoami();
   if (command === "list") return listSecrets(args);
   if (command === "get") return getSecret(args);

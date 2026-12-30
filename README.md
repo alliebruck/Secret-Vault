@@ -155,6 +155,14 @@ Authenticate:
 npm run vaultx -- login
 ```
 
+Replace the current CLI token without extending its expiration
+
+```bash
+npm run vaultx -- rotate
+```
+
+The old token stops working immediately. Other logins stay active. If the session has expired or the replacement cannot be saved, run `npm run vaultx -- login` again.
+
 List secrets:
 
 ```bash
@@ -208,7 +216,6 @@ CodeQL and Container also run on Mondays. Dependabot checks npm packages, GitHub
 - Modularize frontend and API routes
 - Add PostgreSQL support
 - Add team workspaces and RBAC
-- Add CLI token rotation
 
 ---
 

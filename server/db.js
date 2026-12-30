@@ -111,7 +111,7 @@ export function getSessionUser(tokenHash) {
       SELECT users.id, users.email
       FROM sessions
       JOIN users ON users.id = sessions.user_id
-      WHERE sessions.token_hash = ? AND sessions.expires_at > datetime('now')
+      WHERE sessions.token_hash = ? AND julianday(sessions.expires_at) > julianday('now')
     `)
     .get(tokenHash);
 }

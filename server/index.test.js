@@ -1,4 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -564,6 +567,43 @@ describe("encrypted export", () => {
 });
 
 describe("CLI sessions", () => {
+  test("vaultx rotate replaces only the current token and keeps its expiration", async () => {
+    const { email, password, cookie } = await registerUser("rotate@example.com");
+    const browser = await request("/auth/rotate", { method: "POST", cookie });
+    assert.equal(browser.response.status, 401);
+    const login = await request("/auth/login", {
+      method: "POST", body: { email, password, client: "cli" }
+    });
+    const token = login.data.sessionToken;
+    assert.ok(token);
+    const session = db.prepare("SELECT id, expires_at FROM sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1");
+    const beforeRotation = session.get(login.data.user.id);
+    const configPath = join(tempDir, ".vaultx", "config.json");
+    mkdirSync(join(tempDir, ".vaultx"));
+    writeFileSync(configPath, JSON.stringify({ apiUrl: baseUrl, email, sessionToken: token }));
+    const cli = fileURLToPath(new URL("../cli/vaultx.js", import.meta.url));
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "rotate"], {
+      env: { ...process.env, HOME: tempDir, USERPROFILE: tempDir },
+      timeout: 10000
+    });
+    assert.equal(stdout.trim(), "CLI token rotated.");
+    assert.equal(stderr, "");
+    const saved = JSON.parse(readFileSync(configPath, "utf8"));
+    assert.equal(saved.email, email);
+    assert.equal(saved.apiUrl, baseUrl);
+    assert.ok(saved.sessionToken && saved.sessionToken !== token);
+    assert.deepEqual(session.get(login.data.user.id), beforeRotation);
+    assert.equal((await request("/me", { token })).response.status, 401);
+    assert.equal((await request("/me", { token: saved.sessionToken })).response.status, 200);
+    assert.equal((await request("/me", { cookie })).response.status, 200);
+
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 1000).toISOString(), beforeRotation.id);
+    const expired = await request("/auth/rotate", { method: "POST", token: saved.sessionToken });
+    assert.equal(expired.response.status, 401);
+    assert.equal((await request("/me", { token: saved.sessionToken })).response.status, 401);
+  });
+
   test("logout revokes bearer tokens", async () => {
     const registered = await request("/auth/register", {
       method: "POST",
