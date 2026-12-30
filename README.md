@@ -21,17 +21,26 @@ The project demonstrates secure authentication, authorization, encryption, key m
 
 ## Screenshots
 
-| Dashboard | Login & MFA |
-| --- | --- |
-| ![](docs/screenshots/dashboard.png) | ![](docs/screenshots/login.png) |
+The dashboard shows which secrets are overdue or due soon across all projects. Select a project to narrow the list and rotation counts. The web screenshots use sample data.
+
+![Vault dashboard showing three projects, five secrets and two rotation reminders](docs/screenshots/dashboard.png)
 
 ### Encrypted Version History
 
-![](docs/screenshots/version-history.png)
+![Dark mode with the billing-api project selected and a previous version available to reveal or restore](docs/screenshots/version-history.png)
+
+<details>
+<summary>Sign in and add an encrypted secret</summary>
+
+| Sign in | Add a secret |
+| --- | --- |
+| ![Sign-in screen with email and master password fields](docs/screenshots/login.png) | ![New secret form for billing-api with environment, rotation date and notes](docs/screenshots/secret-form.png) |
+
+</details>
 
 ### CLI Secret Injection
 
-![](docs/screenshots/cli.png)
+![Using vaultx to inject secrets into a local process](docs/screenshots/cli.png)
 
 ---
 
